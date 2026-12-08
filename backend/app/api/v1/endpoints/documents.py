@@ -23,7 +23,17 @@ from app.models import User
 from app.models.catalog import DocumentVisibility, SourceDocumentStatus, SourceDocumentType
 from app.models.identity import RoleCode
 from app.schemas.common import ERROR_RESPONSES, Page
-from app.schemas.documents import LANGUAGE_PATTERN, DocumentDetail, DocumentPatch, DocumentSummary, DocumentVersions
+from app.rag.embeddings import EmbeddingClient, get_embedding_client
+from app.schemas.documents import (
+    LANGUAGE_PATTERN,
+    ChunkOut,
+    DocumentDetail,
+    DocumentPatch,
+    DocumentSummary,
+    DocumentVersions,
+    IndexingReport,
+)
+from app.services import document_indexing as indexing
 from app.services import documents as service
 
 router = APIRouter()
@@ -34,6 +44,7 @@ DocumentReader = Annotated[
 ]
 DocumentManager = CatalogManager  # admin, responsable IIT, responsable ISB
 Storage = Annotated[LocalDocumentStorage, Depends(get_document_storage)]
+Embedder = Annotated[EmbeddingClient, Depends(get_embedding_client)]
 DocumentId = Annotated[int, Path(ge=1, description="Identifiant du document")]
 
 UploadField = Annotated[UploadFile, File(description="Fichier PDF ou DOCX (20 Mo maximum par défaut)")]
@@ -233,6 +244,42 @@ def upload_new_version(
 )
 def withdraw_document(db: DbSession, user: DocumentManager, document_id: DocumentId) -> DocumentDetail:
     return service.withdraw_document(db, user, document_id)
+
+
+@router.post(
+    "/{document_id}/indexer",
+    response_model=IndexingReport,
+    summary="Indexer le document dans la base vectorielle (RAG)",
+    description="Extrait le texte (titres et sections conservés), le découpe en passages, calcule leurs embeddings "
+    "et les enregistre dans pgvector. Ré-exécutable : les passages précédents sont remplacés (aucun doublon). "
+    "Un document illisible est signalé (`status = failed`, `extraction_status = unreadable`). Un brouillon peut être "
+    "indexé à l'avance : la recherche n'utilise que les documents publiés.",
+    responses=_responses(401, 403, 404, 409, 503),
+)
+def index_document(
+    db: DbSession, user: DocumentManager, storage: Storage, embedder: Embedder, document_id: DocumentId
+) -> IndexingReport:
+    document = service.get_managed_document(db, user, document_id)
+    return indexing.index_document(db, document, storage=storage, embedder=embedder, user=user)
+
+
+@router.get(
+    "/{document_id}/passages",
+    response_model=Page[ChunkOut],
+    summary="Passages indexés d'un document",
+    description="Contrôle de l'indexation : texte, section, page, nombre de tokens et modèle de chaque passage.",
+    responses=_responses(401, 403, 404, 422),
+)
+def list_document_chunks(
+    db: DbSession,
+    user: DocumentReader,
+    document_id: DocumentId,
+    page: Annotated[int, Query(ge=1)] = 1,
+    taille: Annotated[int, Query(ge=1, le=100, description="Éléments par page")] = 20,
+) -> Page[ChunkOut]:
+    service.get_visible_document(db, user, document_id)
+    items, total = indexing.list_chunks(db, document_id, page=page, page_size=taille)
+    return Page(items=items, page=page, page_size=taille, total=total, pages=math.ceil(total / taille))
 
 
 @router.delete("/{document_id}", include_in_schema=False)

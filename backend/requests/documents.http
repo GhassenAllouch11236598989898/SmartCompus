@@ -83,3 +83,11 @@ Authorization: Bearer {{respIitToken}}
 ### Retirer (aucune suppression physique ; DELETE répond 405)
 POST {{base}}/documents/6/retirer
 Authorization: Bearer {{respIitToken}}
+
+### Indexer le document dans la base vectorielle (SA-43 à SA-46) — ré-exécutable
+POST {{base}}/documents/6/indexer
+Authorization: Bearer {{respIitToken}}
+
+### Contrôler les passages indexés (section, page, tokens, modèle)
+GET {{base}}/documents/6/passages?taille=5
+Authorization: Bearer {{respIitToken}}

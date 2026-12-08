@@ -1,7 +1,7 @@
-"""Schémas de l'API documents officiels (SA-41 / SA-42)."""
+"""Schémas de l'API documents officiels (SA-41 / SA-42) et de leur indexation RAG (SA-43 à SA-46)."""
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -56,6 +56,18 @@ class DocumentSummary(ORMModel):
     updated_at: datetime
 
 
+class IndexingJobSummary(BaseModel):
+    """Dernier traitement d'indexation du document (table sync_jobs)."""
+
+    job_id: int
+    job_type: str
+    status: str
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    processed_count: int
+    last_error: str | None = None
+
+
 class DocumentDetail(DocumentSummary):
     file: DocumentFile
     previous_version_id: int | None = None
@@ -63,6 +75,7 @@ class DocumentDetail(DocumentSummary):
     uploaded_by: int | None = None
     extraction_report: dict[str, Any] | None = None
     chunk_count: int = Field(ge=0, description="Nombre de passages indexés dans la base vectorielle")
+    last_indexing: IndexingJobSummary | None = None
 
 
 class DocumentVersion(ORMModel):
@@ -95,3 +108,39 @@ class DocumentPatch(BaseModel):
     language: str | None = Field(default=None, pattern=LANGUAGE_PATTERN)
     document_date: date | None = None
     visibility: DocumentVisibility | None = None
+
+
+# ------------------------------------------------------------------ indexation (SA-43 à SA-46)
+class ExtractionIssueOut(BaseModel):
+    code: str
+    message: str
+    page: int | None = None
+    severity: Literal["warning", "info"]
+
+
+class IndexingReport(BaseModel):
+    document_id: int
+    job_id: int
+    status: Literal["succeeded", "partial", "failed"] = Field(
+        description="succeeded : indexé ; partial : indexé mais extraction incomplète ; failed : rien d'indexé"
+    )
+    extraction_status: ExtractionStatus
+    pages: int | None = None
+    characters: int
+    headings: int
+    chunks: int = Field(description="Passages enregistrés dans la base vectorielle")
+    embedding_model: str | None = None
+    duration_ms: float
+    issues: list[ExtractionIssueOut]
+
+
+class ChunkOut(BaseModel):
+    id: int
+    chunk_index: int
+    section_title: str | None = None
+    page_number: int | None = None
+    token_count: int | None = None
+    content: str
+    embedding_model: str | None = None
+    has_embedding: bool
+    metadata: dict[str, Any] | None = None

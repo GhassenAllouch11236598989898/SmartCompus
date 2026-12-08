@@ -34,12 +34,13 @@ from app.core.storage import (
     key_from_uri,
     sha256_hex,
 )
-from app.models import AuditLog, DocumentChunk, Institution, Program, SourceDocument, User
+from app.models import AuditLog, DocumentChunk, Institution, Program, SourceDocument, SyncJob, User
 from app.models.catalog import DocumentVisibility, ProgramStatus, SourceDocumentStatus, SourceDocumentType
 from app.models.identity import RoleCode
 from app.schemas.documents import (
     DocumentDetail,
     DocumentFile,
+    IndexingJobSummary,
     DocumentPatch,
     DocumentSummary,
     DocumentVersion,
@@ -133,6 +134,17 @@ def chunk_count(db: Session, document_id: int) -> int:
     )
 
 
+def last_indexing(db: Session, document_id: int) -> IndexingJobSummary | None:
+    """Dernier traitement d'indexation (sync_jobs) : utile au suivi de l'indexation par le responsable."""
+    job = db.scalars(select(SyncJob).where(SyncJob.source_document_id == document_id)
+                     .order_by(SyncJob.id.desc()).limit(1)).first()
+    if job is None:
+        return None
+    return IndexingJobSummary(job_id=job.id, job_type=job.job_type.value, status=job.status.value,
+                              started_at=job.started_at, finished_at=job.finished_at,
+                              processed_count=job.processed_count, last_error=job.last_error)
+
+
 def to_detail(db: Session, document: SourceDocument) -> DocumentDetail:
     has_file = key_from_uri(document.uri) is not None
     summary = DocumentSummary.model_validate(document).model_dump()
@@ -151,6 +163,7 @@ def to_detail(db: Session, document: SourceDocument) -> DocumentDetail:
         uploaded_by=document.uploaded_by,
         extraction_report=document.extraction_report,
         chunk_count=chunk_count(db, document.id),
+        last_indexing=last_indexing(db, document.id),
     )
 
 

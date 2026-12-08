@@ -148,6 +148,7 @@ avec un vrai LLM : `LLM_LIVE_TESTS=1 pytest -m llm_live -s`.
 backend/
 ├── app/
 │   ├── llm/             client LLM OpenAI-compatible, détection de langue, prompts, mémoire (SA-30)
+│   ├── rag/             extraction PDF/DOCX, découpage, embeddings, base vectorielle pgvector (SA-39)
 │   ├── core/            config, database (engines), security (bcrypt/JWT), errors, ai_sql (garde-fou SQL IA)
 │   ├── models/          SQLAlchemy : catalog (SA-12), identity + applications (SA-13), documents (SA-14)
 │   ├── schemas/         Pydantic v2 (pagination, sources, formations/tarifs/conditions)
@@ -160,7 +161,7 @@ backend/
 ├── docker/              init Postgres (rôles, bases, pgvector) + entrypoint API
 ├── docs/                erd.md, data_dictionary.md, normalisation.md, security.md, backlog_suggestions.md
 ├── requests/            collection .http
-├── scripts/             gen_docs, issue_token, print_ddl
+├── scripts/             gen_docs, issue_token, print_ddl, index_documents + rag_demo (SA-46), sample_documents
 ├── tests/               pytest (migrations, seed, règles DB, ai_readonly, périmètre, API, plateforme)
 ├── docker-compose.yml, Dockerfile, .env.example, SEED_DATA_NOTES.md
 ```
@@ -171,6 +172,32 @@ backend/
 - [docs/data_dictionary.md](docs/data_dictionary.md) : dictionnaire de données (généré)
 - [docs/normalisation.md](docs/normalisation.md) : normalisation et règles en base
 - [docs/llm_selection.md](docs/llm_selection.md) : sélection du LLM (SA-31)
+- [docs/rag_ingestion.md](docs/rag_ingestion.md) : documents officiels et base de connaissances RAG (SA-39)
 - [docs/security.md](docs/security.md) : rôles PostgreSQL, outil SQL de l'IA, données personnelles
 - [SEED_DATA_NOTES.md](SEED_DATA_NOTES.md) : **données fictives à remplacer**
 - [docs/backlog_suggestions.md](docs/backlog_suggestions.md) : idées hors sprint
+
+## 9. Documents officiels et base de connaissances (epic SA-39)
+
+Le responsable importe les documents officiels (PDF / DOCX), les publie et gère leurs versions ; chaque document
+est ensuite **indexé** : texte extrait avec ses titres et sections, découpé en passages, vectorisé (bge-m3) et
+enregistré dans pgvector. La recherche ne renvoie **que** les passages de documents publiés et autorisés.
+Détails, choix et justifications : [docs/rag_ingestion.md](docs/rag_ingestion.md).
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| POST | `/documents` | importer un PDF/DOCX (brouillon ou publié) — admin, responsable IIT/ISB |
+| GET | `/documents`, `/documents/{id}` | lister / consulter (direction : lecture seule) |
+| GET | `/documents/{id}/fichier`, `/documents/{id}/versions` | fichier d'origine, historique des versions |
+| PATCH | `/documents/{id}` | modifier les informations |
+| POST | `/documents/{id}/publier`, `/documents/{id}/versions`, `/documents/{id}/retirer` | publier, nouvelle version, retirer |
+| POST | `/documents/{id}/indexer` | extraire, découper, vectoriser, enregistrer (ré-exécutable) |
+| GET | `/documents/{id}/passages` | contrôler les passages indexés |
+
+```bash
+ollama pull bge-m3                                          # modèle d'embeddings (1024 dimensions)
+docker compose exec api python -m scripts.rag_demo          # documents de test + vérification de la recherche
+docker compose exec api python -m scripts.index_documents --all      # (ré)indexer tous les documents
+docker compose exec api python -m scripts.index_documents --reembed  # revectoriser les passages DEMO du seed
+```
+
