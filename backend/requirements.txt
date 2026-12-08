@@ -12,3 +12,5 @@ bcrypt>=4.1,<6
 # SA-39 — documents officiels : lecture PDF / DOCX (SA-42 validation, SA-44 extraction)
 pymupdf>=1.24,<2
 python-docx>=1.1,<2
+# SA-41 — import de fichiers (multipart/form-data)
+python-multipart>=0.0.9,<1

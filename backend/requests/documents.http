@@ -1,0 +1,85 @@
+### SmartCampus AI — collection de requêtes SA-41 / SA-42 (documents officiels)
+### (VS Code « REST Client » ou JetBrains HTTP Client)
+### Jetons de dev :
+###   docker compose exec api python -m scripts.issue_token admin@demo.smartcampus.invalid
+###   docker compose exec api python -m scripts.issue_token responsable.iit@demo.smartcampus.invalid
+### Remplacer ./exemple.pdf par un vrai fichier PDF ou DOCX (chemin relatif à ce fichier).
+
+@base = http://localhost:8000/api/v1
+@adminToken = COLLER_ICI_LE_JWT_ADMIN
+@respIitToken = COLLER_ICI_LE_JWT_RESPONSABLE_IIT
+
+### Importer un document (brouillon) — multipart/form-data
+POST {{base}}/documents
+Authorization: Bearer {{respIitToken}}
+Content-Type: multipart/form-data; boundary=SmartCampus
+
+--SmartCampus
+Content-Disposition: form-data; name="title"
+
+Guide d'admission IIT
+--SmartCampus
+Content-Disposition: form-data; name="doc_type"
+
+procedure
+--SmartCampus
+Content-Disposition: form-data; name="version"
+
+2026-2027
+--SmartCampus
+Content-Disposition: form-data; name="file"; filename="guide-admission.pdf"
+Content-Type: application/pdf
+
+< ./exemple.pdf
+--SmartCampus--
+
+### Lister (périmètre de l'utilisateur) + filtres
+GET {{base}}/documents?etablissement=IIT&statut=draft&tri=recent
+Authorization: Bearer {{respIitToken}}
+
+### Détail (fichier, versions, extraction, nombre de passages indexés)
+GET {{base}}/documents/6
+Authorization: Bearer {{respIitToken}}
+
+### Télécharger le fichier d'origine (SHA-256 vérifié)
+GET {{base}}/documents/6/fichier
+Authorization: Bearer {{respIitToken}}
+
+### Modifier les informations (le fichier ne change pas)
+PATCH {{base}}/documents/6
+Authorization: Bearer {{respIitToken}}
+Content-Type: application/json
+
+{"title": "Guide d'admission IIT 2026-2027", "visibility": "public", "program_id": 1}
+
+### Publier (la version publiée précédente devient « superseded »)
+POST {{base}}/documents/6/publier
+Authorization: Bearer {{respIitToken}}
+
+### Importer une nouvelle version et la publier tout de suite
+POST {{base}}/documents/6/versions
+Authorization: Bearer {{respIitToken}}
+Content-Type: multipart/form-data; boundary=SmartCampus
+
+--SmartCampus
+Content-Disposition: form-data; name="version"
+
+2026-2027 v2
+--SmartCampus
+Content-Disposition: form-data; name="publish"
+
+true
+--SmartCampus
+Content-Disposition: form-data; name="file"; filename="guide-admission-v2.pdf"
+Content-Type: application/pdf
+
+< ./exemple-v2.pdf
+--SmartCampus--
+
+### Historique des versions
+GET {{base}}/documents/6/versions
+Authorization: Bearer {{respIitToken}}
+
+### Retirer (aucune suppression physique ; DELETE répond 405)
+POST {{base}}/documents/6/retirer
+Authorization: Bearer {{respIitToken}}
