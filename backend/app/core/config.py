@@ -39,6 +39,21 @@ class Settings(BaseSettings):
     documents_storage_dir: str = "storage/documents"
     documents_max_upload_mb: int = Field(default=20, ge=1, le=200)
 
+    # --- Embeddings (SA-45) : serveur OpenAI-compatible (Ollama par défaut). Modèle multilingue adapté au
+    # français, de dimension embedding_dim (bge-m3 : 1024). Choix justifié dans docs/rag_ingestion.md.
+    embedding_provider: Literal["openai_compatible", "fake"] = "openai_compatible"
+    embedding_base_url: str = "http://localhost:11434/v1"
+    embedding_model: str = "bge-m3"
+    embedding_api_key: str | None = None
+    embedding_timeout_s: float = Field(default=120.0, gt=0, le=600)
+    embedding_batch_size: int = Field(default=16, ge=1, le=256)
+    embedding_document_prefix: str = ""  # ex. "passage: " pour les modèles e5 (bge-m3 : aucun préfixe)
+    embedding_query_prefix: str = ""     # ex. "query: " pour les modèles e5
+    # Découpage des documents en passages (SA-45), en caractères (~4 caractères par token en français).
+    rag_chunk_max_chars: int = Field(default=1200, ge=300, le=8000)
+    rag_chunk_overlap_chars: int = Field(default=150, ge=0, le=1000)
+    rag_chunk_min_chars: int = Field(default=200, ge=0, le=2000)
+
     # --- LLM (epic SA-30) : serveur OpenAI-compatible (Ollama, vLLM, TGI...). Choix du modèle : docs/llm_selection.md
     llm_provider: Literal["openai_compatible", "fake"] = "openai_compatible"
     llm_base_url: str = "http://localhost:11434/v1"
