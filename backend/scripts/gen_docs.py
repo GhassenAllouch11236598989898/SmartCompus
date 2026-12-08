@@ -63,6 +63,17 @@ COLUMN_NOTES = {
     ("status_history", "changed_by"): "Lu depuis SET LOCAL app.current_user_id ; NULL = système.",
     ("document_chunks", "embedding"): "vector(1024) pgvector, index HNSW cosinus.",
     ("document_chunks", "program_id"): "Formation concernée (NULL = chunk transverse).",
+    # SA-41 / SA-42 / SA-44 — documents officiels
+    ("source_documents", "status"): "draft / active (publié) / superseded (remplacé) / archived (retiré). "
+                                    "Seuls les documents active alimentent l'agent IA.",
+    ("source_documents", "uri"): "Emplacement du fichier : storage://<clé> (fichier importé) ou demo://… (seed).",
+    ("source_documents", "content_hash"): "SHA-256 du fichier : lien fichier <-> informations, contrôle d'intégrité.",
+    ("source_documents", "program_id"): "Formation associée (NULL = document transverse).",
+    ("source_documents", "visibility"): "public (candidats + équipes) / internal (équipes seulement, jamais au candidat).",
+    ("source_documents", "previous_version_id"): "Version précédente (lignée linéaire : UNIQUE).",
+    ("source_documents", "extraction_status"): "pending / ok / partial / unreadable (SA-44).",
+    ("source_documents", "extraction_report"): "Rapport d'extraction : pages, caractères, titres, avertissements.",
+    ("source_documents", "last_synced_at"): "Date de la dernière indexation RAG réussie.",
 }
 
 

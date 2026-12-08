@@ -136,6 +136,17 @@ erDiagram
         varchar language
         date document_date
         timestamp_with_time_zone last_synced_at
+        bigint program_id FK
+        varchar original_filename
+        varchar mime_type
+        bigint size_bytes
+        bigint uploaded_by FK
+        enum_document_visibility visibility
+        bigint previous_version_id FK
+        timestamp_with_time_zone published_at
+        timestamp_with_time_zone archived_at
+        enum_extraction_status extraction_status
+        jsonb extraction_report
         timestamp_with_time_zone created_at
         timestamp_with_time_zone updated_at
         boolean is_demo
@@ -157,6 +168,9 @@ erDiagram
     institutions ||--o{ admission_campaigns : "institution_id"
     source_documents ||--o{ admission_campaigns : "source_document_id"
     institutions |o--o{ source_documents : "institution_id"
+    source_documents |o--o| source_documents : "previous_version_id"
+    programs |o--o{ source_documents : "program_id"
+    users |o--o{ source_documents : "uploaded_by"
 ```
 
 ## SA-13 — Utilisateurs et candidatures
@@ -505,6 +519,17 @@ erDiagram
         varchar language
         date document_date
         timestamp_with_time_zone last_synced_at
+        bigint program_id FK
+        varchar original_filename
+        varchar mime_type
+        bigint size_bytes
+        bigint uploaded_by FK
+        enum_document_visibility visibility
+        bigint previous_version_id FK
+        timestamp_with_time_zone published_at
+        timestamp_with_time_zone archived_at
+        enum_extraction_status extraction_status
+        jsonb extraction_report
         timestamp_with_time_zone created_at
         timestamp_with_time_zone updated_at
         boolean is_demo
@@ -548,6 +573,9 @@ erDiagram
         timestamp_with_time_zone created_at
     }
     institutions |o--o{ source_documents : "institution_id"
+    source_documents |o--o| source_documents : "previous_version_id"
+    programs |o--o{ source_documents : "program_id"
+    users |o--o{ source_documents : "uploaded_by"
     programs |o--o{ document_chunks : "program_id"
     source_documents ||--o{ document_chunks : "source_document_id"
     source_documents |o--o{ sync_jobs : "source_document_id"

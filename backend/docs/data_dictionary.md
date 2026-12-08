@@ -244,21 +244,37 @@ Document officiel (brochure, FAQ, procédure, programme). Ancre de traçabilité
 | `title` | VARCHAR(255) | non |  |  |  |
 | `doc_type` | ENUM source_document_type | non |  |  |  |
 | `version` | VARCHAR(50) | non |  |  |  |
-| `content_hash` | VARCHAR(64) | non |  |  |  |
-| `status` | ENUM source_document_status | non | draft |  |  |
-| `uri` | VARCHAR(1024) | oui |  |  |  |
+| `content_hash` | VARCHAR(64) | non |  |  | SHA-256 du fichier : lien fichier <-> informations, contrôle d'intégrité. |
+| `status` | ENUM source_document_status | non | draft |  | draft / active (publié) / superseded (remplacé) / archived (retiré). Seuls les documents active alimentent l'agent IA. |
+| `uri` | VARCHAR(1024) | oui |  |  | Emplacement du fichier : storage://<clé> (fichier importé) ou demo://… (seed). |
 | `language` | VARCHAR(10) | non | fr |  |  |
 | `document_date` | DATE | oui |  |  |  |
-| `last_synced_at` | TIMESTAMP WITH TIME ZONE | oui |  |  |  |
+| `last_synced_at` | TIMESTAMP WITH TIME ZONE | oui |  |  | Date de la dernière indexation RAG réussie. |
+| `program_id` | BIGINT | oui |  | FK → programs.id | Formation associée (NULL = document transverse). |
+| `original_filename` | VARCHAR(255) | oui |  |  |  |
+| `mime_type` | VARCHAR(100) | oui |  |  |  |
+| `size_bytes` | BIGINT | oui |  |  |  |
+| `uploaded_by` | BIGINT | oui |  | FK → users.id |  |
+| `visibility` | ENUM document_visibility | non | public |  | public (candidats + équipes) / internal (équipes seulement, jamais au candidat). |
+| `previous_version_id` | BIGINT | oui |  | FK → source_documents.id | Version précédente (lignée linéaire : UNIQUE). |
+| `published_at` | TIMESTAMP WITH TIME ZONE | oui |  |  |  |
+| `archived_at` | TIMESTAMP WITH TIME ZONE | oui |  |  |  |
+| `extraction_status` | ENUM extraction_status | non | pending |  | pending / ok / partial / unreadable (SA-44). |
+| `extraction_report` | JSONB | oui |  |  | Rapport d'extraction : pages, caractères, titres, avertissements. |
 | `created_at` | TIMESTAMP WITH TIME ZONE | non | now() |  | Date de création (UTC, défaut now()). |
 | `updated_at` | TIMESTAMP WITH TIME ZONE | non | now() |  | Date de dernière modification (trigger set_updated_at). |
 | `is_demo` | BOOLEAN | non | false |  | true = donnée FICTIVE de démonstration, à remplacer (voir SEED_DATA_NOTES.md). |
 
 Contraintes et index :
 
+- CHECK `ck_source_documents_archived_has_date` : `status <> 'archived' OR archived_at IS NOT NULL`
 - CHECK `ck_source_documents_content_hash_sha256` : `content_hash ~ '^[0-9a-f]{64}$'`
+- CHECK `ck_source_documents_previous_version_not_self` : `previous_version_id IS NULL OR previous_version_id <> id`
+- CHECK `ck_source_documents_published_has_date` : `status NOT IN ('active', 'superseded') OR published_at IS NOT NULL`
+- CHECK `ck_source_documents_size_positive` : `size_bytes IS NULL OR size_bytes > 0`
 - UNIQUE `uq_source_documents_title_version` (title, version)
 - INDEX `ix_source_documents_institution_id` (institution_id)
+- INDEX `ix_source_documents_program_id` (program_id)
 
 ## SA-13 — Utilisateurs et candidatures
 

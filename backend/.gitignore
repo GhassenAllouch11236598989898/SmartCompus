@@ -6,3 +6,5 @@ __pycache__/
 .coverage
 htmlcov/
 coverage.xml
+# SA-42 : fichiers importés (documents officiels) — jamais versionnés
+storage/

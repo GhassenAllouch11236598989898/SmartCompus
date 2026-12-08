@@ -132,6 +132,8 @@ def seed_catalog(s: Session) -> dict[str, Any]:
             doc_type=doc_type, institution_id=inst.id if inst else None,
             content_hash=demo_hash(key), status="active", uri=f"demo://{key}.pdf",
             language="fr", document_date=date(2026, 9, 1), last_synced_at=dt(2026, 10, 1), is_demo=True,
+            published_at=dt(2026, 9, 1),  # SA-41 : un document publié (active) a une date de publication
+
         )
 
     src = {

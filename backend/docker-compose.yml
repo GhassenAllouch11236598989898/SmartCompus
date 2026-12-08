@@ -54,6 +54,11 @@ services:
       LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-60}
       LLM_MEMORY_MAX_MESSAGES: ${LLM_MEMORY_MAX_MESSAGES:-12}
       LLM_MEMORY_EXTRACTION: ${LLM_MEMORY_EXTRACTION:-regles}
+      # Documents officiels (SA-42) : fichiers importés, conservés dans le volume documents_data.
+      DOCUMENTS_STORAGE_DIR: /app/storage/documents
+      DOCUMENTS_MAX_UPLOAD_MB: ${DOCUMENTS_MAX_UPLOAD_MB:-20}
+    volumes:
+      - documents_data:/app/storage/documents
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -67,3 +72,4 @@ services:
 
 volumes:
   pgdata:
+  documents_data:

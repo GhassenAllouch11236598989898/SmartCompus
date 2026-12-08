@@ -24,7 +24,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.models.base import Base, DemoMixin, IdMixin, TimestampMixin, pg_enum
@@ -82,10 +82,26 @@ class SourceDocumentType(str, enum.Enum):
 
 
 class SourceDocumentStatus(str, enum.Enum):
-    draft = "draft"
-    active = "active"
-    superseded = "superseded"
-    archived = "archived"
+    draft = "draft"            # importé, pas encore publié
+    active = "active"          # publié : seule version utilisée par l'agent IA
+    superseded = "superseded"  # remplacé par une version plus récente (conservé pour la traçabilité)
+    archived = "archived"      # retiré
+
+
+class DocumentVisibility(str, enum.Enum):
+    """SA-41 / SA-46 — à qui les passages du document peuvent être renvoyés par la recherche."""
+
+    public = "public"      # candidats (agent IA) et équipes
+    internal = "internal"  # équipes uniquement : jamais renvoyé au candidat
+
+
+class ExtractionStatus(str, enum.Enum):
+    """SA-44 — résultat de la dernière extraction de texte du fichier."""
+
+    pending = "pending"        # pas encore extrait
+    ok = "ok"
+    partial = "partial"        # extraction incomplète (pages scannées, texte illisible...)
+    unreadable = "unreadable"  # aucun texte exploitable (scan sans OCR, fichier protégé ou corrompu)
 
 
 ACADEMIC_YEAR_REGEX = r"^[0-9]{4}-[0-9]{4}$"
@@ -99,7 +115,13 @@ class SourceDocument(IdMixin, TimestampMixin, DemoMixin, Base):
     __table_args__ = (
         UniqueConstraint("title", "version"),
         UniqueConstraint("content_hash"),
+        # SA-41 : lignée de versions linéaire (une version n'a qu'une seule version suivante).
+        UniqueConstraint("previous_version_id"),
         CheckConstraint("content_hash ~ '^[0-9a-f]{64}$'", name="content_hash_sha256"),
+        CheckConstraint("size_bytes IS NULL OR size_bytes > 0", name="size_positive"),
+        CheckConstraint("previous_version_id IS NULL OR previous_version_id <> id", name="previous_version_not_self"),
+        CheckConstraint("status NOT IN ('active', 'superseded') OR published_at IS NOT NULL", name="published_has_date"),
+        CheckConstraint("status <> 'archived' OR archived_at IS NOT NULL", name="archived_has_date"),
     )
 
     institution_id: Mapped[int | None] = mapped_column(
@@ -119,9 +141,41 @@ class SourceDocument(IdMixin, TimestampMixin, DemoMixin, Base):
     uri: Mapped[str | None] = mapped_column(String(1024))  # chemin/URL du fichier d'origine
     language: Mapped[str] = mapped_column(String(10), nullable=False, server_default="fr")
     document_date: Mapped[date | None] = mapped_column(Date)  # date d'édition du document
-    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # dernière indexation RAG
+
+    # --- SA-42 : informations du fichier importé (le fichier est stocké hors base, voir app/documents/storage.py ;
+    # uri = "storage://<clé>", content_hash = SHA-256 du fichier : c'est le lien fichier <-> informations).
+    # Formation associée (NULL = document transverse : FAQ générale, procédure...).
+    # use_alter : programs référence aussi source_documents (cycle de clés étrangères).
+    program_id: Mapped[int | None] = mapped_column(
+        ForeignKey("programs.id", ondelete="RESTRICT", use_alter=True), index=True
+    )
+    original_filename: Mapped[str | None] = mapped_column(String(255))
+    mime_type: Mapped[str | None] = mapped_column(String(100))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    # --- SA-41 : publication, versions et retrait (aucune suppression physique).
+    visibility: Mapped[DocumentVisibility] = mapped_column(
+        pg_enum(DocumentVisibility, "document_visibility"),
+        nullable=False,
+        server_default=DocumentVisibility.public.value,
+    )
+    previous_version_id: Mapped[int | None] = mapped_column(ForeignKey("source_documents.id", ondelete="RESTRICT"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # --- SA-44 : qualité de la dernière extraction (documents illisibles ou incomplets signalés).
+    extraction_status: Mapped[ExtractionStatus] = mapped_column(
+        pg_enum(ExtractionStatus, "extraction_status"),
+        nullable=False,
+        server_default=ExtractionStatus.pending.value,
+    )
+    extraction_report: Mapped[dict | None] = mapped_column(JSONB)
 
     institution: Mapped["Institution | None"] = relationship(back_populates="source_documents")
+    program: Mapped["Program | None"] = relationship(foreign_keys="SourceDocument.program_id")
+    previous_version: Mapped["SourceDocument | None"] = relationship(
+        remote_side="SourceDocument.id", foreign_keys="SourceDocument.previous_version_id"
+    )
 
 
 class SourcedMixin:
@@ -135,7 +189,8 @@ class SourcedMixin:
 
     @declared_attr
     def source_document(cls) -> Mapped[SourceDocument]:  # noqa: N805
-        return relationship(SourceDocument, lazy="joined")
+        # foreign_keys explicite : source_documents.program_id (SA-42) crée un second lien programs <-> source_documents.
+        return relationship(SourceDocument, lazy="joined", foreign_keys=f"{cls.__name__}.source_document_id")
 
 
 # ------------------------------------------------------------------------ Catalogue

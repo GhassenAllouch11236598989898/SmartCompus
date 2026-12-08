@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # Dimension des embeddings pgvector (doit correspondre au modèle choisi par l'équipe RAG).
     embedding_dim: int = 1024
 
+    # --- Documents officiels (epic SA-39) : fichiers importés (SA-42), stockés hors base, par SHA-256.
+    documents_storage_dir: str = "storage/documents"
+    documents_max_upload_mb: int = Field(default=20, ge=1, le=200)
+
     # --- LLM (epic SA-30) : serveur OpenAI-compatible (Ollama, vLLM, TGI...). Choix du modèle : docs/llm_selection.md
     llm_provider: Literal["openai_compatible", "fake"] = "openai_compatible"
     llm_base_url: str = "http://localhost:11434/v1"
