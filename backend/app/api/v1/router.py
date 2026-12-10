@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import chat, documents, formations, health, sessions
+from app.api.v1.endpoints import chat, documents, formations, health, sessions, synchronisation
 
 router = APIRouter()
 router.include_router(health.router, prefix="/health", tags=["Health"])
@@ -10,3 +10,4 @@ router.include_router(formations.router, prefix="/formations", tags=["Formations
 router.include_router(sessions.router, prefix="/sessions", tags=["Sessions visiteurs"])
 router.include_router(chat.router, prefix="/chat", tags=["Chatbot"])
 router.include_router(documents.router, prefix="/documents", tags=["Documents officiels"])
+router.include_router(synchronisation.router, prefix="/synchronisation", tags=["Synchronisation documents / base vectorielle"])

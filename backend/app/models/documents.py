@@ -50,6 +50,16 @@ class SyncLogLevel(str, enum.Enum):
     error = "error"
 
 
+class DocumentChangeType(str, enum.Enum):
+    """SA-48 — type de changement détecté sur un document officiel (trigger PostgreSQL)."""
+
+    created = "created"                    # nouveau document (ou nouvelle version) importé
+    content_updated = "content_updated"    # nouveau fichier (empreinte SHA-256 différente)
+    metadata_updated = "metadata_updated"  # titre, version, type, établissement, formation, visibilité, langue
+    published = "published"                # le document devient la version publiée
+    withdrawn = "withdrawn"                # document retiré : ses passages ne doivent plus servir
+    superseded = "superseded"              # remplacé par une version plus récente
+
 class DocumentChunk(IdMixin, TimestampMixin, DemoMixin, Base):
     __tablename__ = "document_chunks"
     __table_args__ = (
@@ -122,3 +132,33 @@ class SyncLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     job: Mapped[SyncJob] = relationship(back_populates="logs")
+
+
+class DocumentChange(Base):
+    """SA-48 — historique des ajouts / modifications / retraits de documents, alimenté par un trigger.
+
+    Chaque ligne est un changement à prendre en compte par la synchronisation avec la base vectorielle
+    (SA-49) : ``processed_at`` est NULL tant qu'elle n'a pas été traitée, puis pointe vers le ``sync_job``.
+    """
+
+    __tablename__ = "document_changes"
+    __table_args__ = (
+        CheckConstraint("processed_at IS NOT NULL OR sync_job_id IS NULL", name="job_only_when_processed"),
+        Index("ix_document_changes_pending", "detected_at", postgresql_where="processed_at IS NULL"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    source_document_id: Mapped[int] = mapped_column(
+        ForeignKey("source_documents.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    change_type: Mapped[DocumentChangeType] = mapped_column(
+        pg_enum(DocumentChangeType, "document_change_type"), nullable=False
+    )
+    old_status: Mapped[str | None] = mapped_column(String(20))
+    new_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    changed_fields: Mapped[list | None] = mapped_column(JSONB)
+    changed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sync_job_id: Mapped[int | None] = mapped_column(ForeignKey("sync_jobs.id", ondelete="RESTRICT"), index=True)
