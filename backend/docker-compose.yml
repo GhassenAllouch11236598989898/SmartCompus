@@ -76,6 +76,24 @@ services:
       retries: 10
       start_period: 15s
 
+  # SA-49 : worker de synchronisation automatique documents officiels -> base vectorielle.
+  # Même image et même configuration que l'API ; pas de port, ni migration, ni seed (faits par l'API).
+  sync-worker:
+    extends:
+      service: api
+    command: ["python", "-m", "scripts.sync_worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      RUN_MIGRATIONS: "false"
+      RUN_SEED: "false"
+      SYNC_WORKER_INTERVAL_S: ${SYNC_WORKER_INTERVAL_S:-30}
+      SYNC_WORKER_BATCH_SIZE: ${SYNC_WORKER_BATCH_SIZE:-20}
+    ports: !reset []
+    healthcheck:
+      disable: true
+
 volumes:
   pgdata:
   documents_data:
