@@ -56,7 +56,10 @@ class Settings(BaseSettings):
     # Synchronisation automatique documents -> base vectorielle (SA-49) : worker en arrière-plan.
     sync_worker_interval_s: int = Field(default=30, ge=5, le=3600)
     sync_worker_batch_size: int = Field(default=20, ge=1, le=500)
-
+    # Recherche RAG (SA-53) : nombre de passages retenus, score minimal de similarité (0 à 1), diversité.
+    rag_top_k: int = Field(default=5, ge=1, le=20)
+    rag_min_score: float = Field(default=0.45, ge=0.0, le=1.0)
+    rag_max_passages_per_document: int = Field(default=3, ge=1, le=20)
     # --- LLM (epic SA-30) : serveur OpenAI-compatible (Ollama, vLLM, TGI...). Choix du modèle : docs/llm_selection.md
     llm_provider: Literal["openai_compatible", "fake"] = "openai_compatible"
     llm_base_url: str = "http://localhost:11434/v1"
