@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     rag_chunk_max_chars: int = Field(default=1200, ge=300, le=8000)
     rag_chunk_overlap_chars: int = Field(default=150, ge=0, le=1000)
     rag_chunk_min_chars: int = Field(default=200, ge=0, le=2000)
+    # Synchronisation automatique documents -> base vectorielle (SA-49) : worker en arrière-plan.
+    sync_worker_interval_s: int = Field(default=30, ge=5, le=3600)
+    sync_worker_batch_size: int = Field(default=20, ge=1, le=500)
 
     # --- LLM (epic SA-30) : serveur OpenAI-compatible (Ollama, vLLM, TGI...). Choix du modèle : docs/llm_selection.md
     llm_provider: Literal["openai_compatible", "fake"] = "openai_compatible"

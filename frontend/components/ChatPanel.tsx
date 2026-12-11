@@ -1,27 +1,18 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { API_URL } from "../lib/api";
+import { SendIcon } from "./QuickAsk";
 
-// SA-36 / SA-37 — interface de chat branchée sur l'API /api/v1/chat (dialogue multi-tours avec le LLM).
-// La session visiteur vient de SA-25 (POST /api/v1/sessions, en-tête X-Session-Token).
+// Chat branché sur l'API /api/v1/chat (dialogue multi-tours avec le LLM).
+// Session visiteur : POST /api/v1/sessions, puis en-tête X-Session-Token.
 
 type Sender = "user" | "assistant";
-type ChatMessage = { sequence: number; sender: Sender; content: string; detected_language: string };
-type Memory = { profile: Record<string, string | string[]>; asked_questions: string[]; language: string | null; turns: number };
-type ChatReply = { user_message: ChatMessage; reply: ChatMessage; memory: Memory; model: string; latency_ms: number };
+type ChatMessage = { sequence: number; sender: Sender; content: string };
+type Memory = { profile: Record<string, string | string[]>; turns: number };
+type ChatReply = { user_message: ChatMessage; reply: ChatMessage; memory: Memory };
 
-const API_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
 const TOKEN_KEY = "smartcampus.chat.session";
-
-const LANGUAGES: Record<string, string> = {
-  fr: "Français",
-  ar: "Arabe",
-  tn_darija: "Tunisien",
-  arabizi: "Arabizi",
-  en: "Anglais",
-  mixed: "Mélange",
-  unknown: "?",
-};
 
 const PROFILE_LABELS: Record<string, string> = {
   niveau: "Niveau",
@@ -34,30 +25,67 @@ const PROFILE_LABELS: Record<string, string> = {
   formations_evoquees: "Formations évoquées",
 };
 
-const EXAMPLES = [
-  "Bonjour, quelles formations proposez-vous à l'IIT ?",
+const SUGGESTIONS = [
+  "Quelles formations proposez-vous ?",
+  "Quels sont les frais de scolarité ?",
   "aslema, 9rit bac maths w jebt 15, chnowa tnasa7ni ?",
-  "قداش الفلوس متاع البريبا ؟",
+  "شنية شروط القبول في الهندسة ؟",
 ];
 
 async function errorMessage(res: Response): Promise<string> {
+  if (res.status === 503) return "L'assistant est momentanément indisponible. Réessaie dans un instant.";
   try {
     const body = await res.json();
-    return body?.error?.message ?? `Erreur ${res.status}`;
+    return body?.error?.message ?? "Une erreur est survenue.";
   } catch {
-    return `Erreur ${res.status}`;
+    return "Une erreur est survenue.";
   }
+}
+
+/** Rendu léger des réponses : gras (**…**), listes et paragraphes. */
+function inline(text: string): ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
+    part.startsWith("**") && part.endsWith("**") ? <strong key={i}>{part.slice(2, -2)}</strong> : part,
+  );
+}
+
+function RichText({ text }: { text: string }) {
+  const blocks: ReactNode[] = [];
+  let list: { ordered: boolean; items: string[] } | null = null;
+  const flush = () => {
+    if (!list) return;
+    const Tag = list.ordered ? "ol" : "ul";
+    blocks.push(<Tag key={blocks.length}>{list.items.map((it, i) => <li key={i}>{inline(it)}</li>)}</Tag>);
+    list = null;
+  };
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const m = line.match(/^(\d+[.)]|[-*•])\s+(.*)$/);
+    if (m) {
+      const ordered = /\d/.test(m[1]);
+      if (!list || list.ordered !== ordered) {
+        flush();
+        list = { ordered, items: [] };
+      }
+      list.items.push(m[2]);
+    } else {
+      flush();
+      if (line) blocks.push(<p key={blocks.length}>{inline(line)}</p>);
+    }
+  }
+  flush();
+  return <>{blocks}</>;
 }
 
 export default function ChatPanel() {
   const [token, setToken] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [memory, setMemory] = useState<Memory | null>(null);
-  const [meta, setMeta] = useState<{ model: string; latency_ms: number } | null>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const initialQuestion = useRef<string | null>(null);
 
   const startSession = useCallback(async () => {
     setError(null);
@@ -69,14 +97,21 @@ export default function ChatPanel() {
       setToken(body.session_token);
       setMessages([]);
       setMemory(null);
-      setMeta(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "API non joignable.");
+    } catch {
+      setError("Impossible de joindre l'assistant pour le moment.");
     }
   }, []);
 
-  // Reprise de la conversation après rechargement de la page (historique + mémoire lus dans l'API).
+  // Question venue de l'accueil ou d'une fiche formation (?q=…), puis reprise de la conversation.
   useEffect(() => {
+    const url = new URL(window.location.href);
+    const q = url.searchParams.get("q");
+    if (q) {
+      initialQuestion.current = q;
+      url.searchParams.delete("q");
+      window.history.replaceState(null, "", url.pathname);
+    }
+
     const saved = localStorage.getItem(TOKEN_KEY);
     if (!saved) {
       void startSession();
@@ -89,91 +124,114 @@ export default function ChatPanel() {
     ])
       .then(async ([h, m]) => {
         if (!h.ok || !m.ok) throw new Error("session expirée");
-        setToken(saved);
         setMessages((await h.json()).messages);
         setMemory(await m.json());
+        setToken(saved);
       })
       .catch(() => void startSession());
   }, [startSession]);
 
-  // Corps en bloc : dans les navigateurs récents scrollIntoView() renvoie une Promise,
-  // que React prendrait pour une fonction de nettoyage (crash « destroy is not a function »).
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages, sending]);
 
-  async function send(text: string) {
-    const content = text.trim();
-    if (!content || !token || sending) return;
-    setSending(true);
-    setError(null);
-    setInput("");
-    const pending: ChatMessage = { sequence: -1, sender: "user", content, detected_language: "unknown" };
-    setMessages((prev) => [...prev, pending]);
-    try {
-      const res = await fetch(`${API_URL}/api/v1/chat/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Session-Token": token },
-        body: JSON.stringify({ content }),
-      });
-      if (!res.ok) throw new Error(await errorMessage(res));
-      const body: ChatReply = await res.json();
-      setMessages((prev) => [...prev.filter((m) => m !== pending), body.user_message, body.reply]);
-      setMemory(body.memory);
-      setMeta({ model: body.model, latency_ms: body.latency_ms });
-    } catch (e) {
-      setMessages((prev) => prev.filter((m) => m !== pending));
-      setInput(content);
-      setError(e instanceof Error ? e.message : "Erreur réseau.");
-    } finally {
-      setSending(false);
+  const send = useCallback(
+    async (text: string) => {
+      const content = text.trim();
+      if (!content || !token || sending) return;
+      setSending(true);
+      setError(null);
+      setInput("");
+      const pending: ChatMessage = { sequence: -1, sender: "user", content };
+      setMessages((prev) => [...prev, pending]);
+      try {
+        const res = await fetch(`${API_URL}/api/v1/chat/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Session-Token": token },
+          body: JSON.stringify({ content }),
+        });
+        if (res.status === 401) {
+          localStorage.removeItem(TOKEN_KEY);
+          throw new Error("Ta session a expiré. Clique sur « Nouvelle discussion ».");
+        }
+        if (!res.ok) throw new Error(await errorMessage(res));
+        const body: ChatReply = await res.json();
+        setMessages((prev) => [...prev.filter((m) => m !== pending), body.user_message, body.reply]);
+        setMemory(body.memory);
+      } catch (e) {
+        setMessages((prev) => prev.filter((m) => m !== pending));
+        setInput(content);
+        setError(e instanceof Error ? e.message : "Erreur réseau.");
+      } finally {
+        setSending(false);
+      }
+    },
+    [token, sending],
+  );
+
+  useEffect(() => {
+    if (token && initialQuestion.current) {
+      const q = initialQuestion.current;
+      initialQuestion.current = null;
+      void send(q);
     }
-  }
+  }, [token, send]);
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     void send(input);
   }
 
-  const profile = Object.entries(memory?.profile ?? {});
+  const profile = Object.entries(memory?.profile ?? {}).filter(([, v]) => (Array.isArray(v) ? v.length > 0 : Boolean(v)));
 
   return (
     <div className="chat-layout">
-      <section className="chat-card" aria-label="Conversation avec l'assistant">
-        <div className="preview-top">
-          <span className="preview-avatar">AI</span>
+      <section className="chat-card" aria-label="Discussion avec l'assistant">
+        <header className="chat-head">
+          <span className="avatar" aria-hidden="true">IIT</span>
           <div>
-            <b>Assistant SmartCampus</b>
-            <small>Français · Tunisien · Arabizi</small>
+            <b>Assistant d&apos;orientation</b>
+            <small><span className={`dot ${token ? "on" : ""}`} aria-hidden="true" /> {token ? "En ligne" : "Connexion…"}</small>
           </div>
-          <button className="status-button chat-reset" type="button" onClick={() => void startSession()}>
-            Nouvelle conversation
+          <button className="btn btn-outline btn-sm" type="button" onClick={() => void startSession()} disabled={sending}>
+            Nouvelle discussion
           </button>
-        </div>
+        </header>
 
-        <div className="chat-messages" aria-live="polite">
+        <div className="chat-messages" ref={scrollRef} aria-live="polite">
           {messages.length === 0 && !sending && (
-            <div className="chat-empty">
-              <p>Pose ta question sur les formations de l&apos;IIT et de l&apos;ISB.</p>
-              <div className="chat-examples">
-                {EXAMPLES.map((ex) => (
-                  <button key={ex} type="button" onClick={() => void send(ex)} disabled={!token}>
-                    {ex}
+            <div className="chat-welcome">
+              <h2>Bonjour 👋</h2>
+              <p>
+                Je réponds à tes questions sur les formations de l&apos;IIT : programmes, frais, conditions d&apos;admission
+                et débouchés. Tu peux m&apos;écrire en français, en tunisien ou en Arabizi.
+              </p>
+              <div className="chips center">
+                {SUGGESTIONS.map((s) => (
+                  <button key={s} type="button" className="chip" onClick={() => void send(s)} disabled={!token} dir="auto">
+                    {s}
                   </button>
                 ))}
               </div>
             </div>
           )}
           {messages.map((m, i) => (
-            <div key={`${m.sequence}-${i}`} className={`chat-bubble ${m.sender}`} dir="auto">
-              {m.content}
-              {m.sender === "user" && m.detected_language !== "unknown" && (
-                <span className="chat-lang">{LANGUAGES[m.detected_language] ?? m.detected_language}</span>
-              )}
+            <div key={`${m.sequence}-${i}`} className={`msg ${m.sender}`}>
+              {m.sender === "assistant" && <span className="avatar sm" aria-hidden="true">IIT</span>}
+              <div className="bubble" dir="auto">
+                {m.sender === "assistant" ? <RichText text={m.content} /> : m.content}
+              </div>
             </div>
           ))}
-          {sending && <div className="chat-bubble assistant chat-typing">L&apos;assistant réfléchit…</div>}
-          <div ref={endRef} />
+          {sending && (
+            <div className="msg assistant">
+              <span className="avatar sm" aria-hidden="true">IIT</span>
+              <div className="bubble typing" aria-label="L'assistant écrit">
+                <span /><span /><span />
+              </div>
+            </div>
+          )}
         </div>
 
         {error && <p className="chat-error" role="alert">{error}</p>}
@@ -181,28 +239,24 @@ export default function ChatPanel() {
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Écris ton message… (ex. 9adech el licence info ?)"
+            placeholder="Écris ton message…"
             maxLength={2000}
             dir="auto"
             disabled={!token}
             aria-label="Message"
           />
-          <button className="primary-button" type="submit" disabled={!token || sending || !input.trim()}>
-            Envoyer
+          <button className="btn btn-primary" type="submit" disabled={!token || sending || !input.trim()} aria-label="Envoyer">
+            <SendIcon />
           </button>
         </form>
-        {meta && (
-          <p className="preview-notice">
-            Modèle : {meta.model} · {(meta.latency_ms / 1000).toFixed(1)} s
-          </p>
-        )}
       </section>
 
-      <aside className="memory-card" aria-label="Mémoire de l'assistant">
-        <span className="section-kicker">MÉMOIRE</span>
-        <h3>Ce que l&apos;assistant retient</h3>
+      <aside className="profile-card" aria-label="Ton profil">
+        <h3>Ton profil</h3>
         {profile.length === 0 ? (
-          <p className="memory-empty">Rien pour l&apos;instant. Parle de ton bac, ta moyenne ou tes centres d&apos;intérêt.</p>
+          <p className="muted">
+            Parle-moi de ton bac, de ta moyenne et de ce qui t&apos;intéresse : je m&apos;en souviendrai pour mieux te conseiller.
+          </p>
         ) : (
           <dl>
             {profile.map(([key, value]) => (
@@ -212,11 +266,6 @@ export default function ChatPanel() {
               </div>
             ))}
           </dl>
-        )}
-        {memory && (
-          <p className="memory-meta">
-            {memory.turns} échange(s) · langue : {memory.language ? LANGUAGES[memory.language] ?? memory.language : "–"}
-          </p>
         )}
       </aside>
     </div>
