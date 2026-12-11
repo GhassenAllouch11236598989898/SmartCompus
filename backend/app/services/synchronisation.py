@@ -17,12 +17,12 @@ Le worker (``scripts/sync_worker.py``) appelle ``run_pending`` à intervalle ré
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError, NotFoundError
+from app.core.errors import AppError, ConflictError, NotFoundError
 from app.core.storage import LocalDocumentStorage, key_from_uri
-from app.models import DocumentChange, DocumentChunk, SourceDocument, SyncJob, SyncLog, User
+from app.models import AuditLog, DocumentChange, DocumentChunk, SourceDocument, SyncJob, SyncLog, User
 from app.models.catalog import SourceDocumentStatus
 from app.models.documents import SyncJobType, SyncLogLevel, SyncStatus
 from app.rag.embeddings import EmbeddingClient
@@ -143,7 +143,16 @@ def _mark_changes_processed(db: Session, job: SyncJob, cutoff: datetime) -> int:
     db.commit()
     return result.rowcount
 
-
+def delete_document_chunks(db: Session, document: SourceDocument, job: SyncJob | None = None) -> int:
+    """SA-50 — supprime tous les passages d'un document (retiré / remplacé). Ré-exécutable sans erreur."""
+    # Même verrou court que l'indexation : une indexation et une suppression du même document s'enchaînent.
+    db.execute(select(SourceDocument.id).where(SourceDocument.id == document.id).with_for_update(key_share=True))
+    deleted = db.execute(delete(DocumentChunk).where(DocumentChunk.source_document_id == document.id)).rowcount
+    document.last_synced_at = _now()
+    db.add(AuditLog(actor_type="system", action="document.unindex", entity_type="source_documents",
+                    entity_id=document.id, details={"job_id": job.id if job else None, "deleted_chunks": deleted}))
+    db.flush()
+    return deleted
 def process_job(db: Session, job: SyncJob, *, storage: LocalDocumentStorage, embedder: EmbeddingClient) -> JobResult:
     """Exécute un traitement : met la base vectorielle en accord avec l'état actuel du document."""
     cutoff = job.started_at or _now()
@@ -151,9 +160,10 @@ def process_job(db: Session, job: SyncJob, *, storage: LocalDocumentStorage, emb
     chunks = 0
     try:
         if document.status in (SourceDocumentStatus.superseded, SourceDocumentStatus.archived):
-            # Retiré ou remplacé : plus rien à indexer (ses passages sont exclus de la recherche ;
-            # leur suppression est gérée par SA-50).
-            _finish(db, job, SyncStatus.succeeded, "Document retiré ou remplacé : aucune indexation nécessaire.")
+            # SA-50 : document retiré ou remplacé -> ses passages ne doivent plus exister dans la base vectorielle.
+            deleted = delete_document_chunks(db, document, job)
+            _finish(db, job, SyncStatus.succeeded,
+                    f"Document retiré ou remplacé : {deleted} passage(s) supprimé(s) de la base vectorielle.")
         elif key_from_uri(document.uri) is None:
             _finish(db, job, SyncStatus.succeeded, "Document de démonstration sans fichier : rien à extraire.")
         else:
@@ -193,7 +203,73 @@ def run_pending(
         report.results.append(process_job(db, job, storage=storage, embedder=embedder))
     return report
 
+# --- SA-50 : relance des traitements échoués ----------------------------------------------------------------------
 
+def _latest_job_id(db: Session, document_id: int) -> int | None:
+    return db.scalar(select(func.max(SyncJob.id)).where(SyncJob.source_document_id == document_id))
+
+
+def retry_job(
+    db: Session,
+    job_id: int,
+    *,
+    storage: LocalDocumentStorage,
+    embedder: EmbeddingClient,
+    user: User | None = None,
+) -> JobResult:
+    """Relance un traitement échoué : nouveau traitement du même document, exécuté tout de suite.
+
+    Refusé (409) si le traitement n'a pas échoué, ou si un traitement plus récent existe déjà pour ce
+    document (échec déjà rattrapé, ou relance en attente / en cours) : deux relances ne créent jamais
+    deux traitements, et l'indexation remplace les passages (aucun doublon dans la base vectorielle).
+    """
+    failed = db.get(SyncJob, job_id)
+    if failed is None or failed.source_document_id is None:
+        raise NotFoundError("Traitement de synchronisation introuvable.")
+    if failed.status is not SyncStatus.failed:
+        raise ConflictError("Seul un traitement échoué peut être relancé.")
+    if _latest_job_id(db, failed.source_document_id) != failed.id:
+        raise ConflictError("Ce document a déjà été retraité depuis cet échec : relance inutile.")
+
+    document_id = failed.source_document_id
+    retry = SyncJob(
+        source_document_id=document_id,
+        job_type=SyncJobType.reindex if _has_chunks(db, document_id) else SyncJobType.ingest,
+        status=SyncStatus.running,
+        started_at=_now(),
+        triggered_by=user.id if user else None,
+    )
+    db.add(retry)
+    db.flush()
+    db.add(SyncLog(job=failed, level=SyncLogLevel.info, message=f"Relancé : traitement n°{retry.id}."))
+    db.add(SyncLog(job=retry, level=SyncLogLevel.info, message=f"Relance du traitement échoué n°{failed.id}."))
+    db.commit()
+    return process_job(db, retry, storage=storage, embedder=embedder)
+
+
+def retry_failed_jobs(
+    db: Session,
+    *,
+    storage: LocalDocumentStorage,
+    embedder: EmbeddingClient,
+    user: User | None = None,
+    max_jobs: int = 20,
+) -> RunReport:
+    """Relance le dernier traitement de chaque document lorsqu'il a échoué."""
+    latest = (
+        select(func.max(SyncJob.id).label("job_id"))
+        .where(SyncJob.source_document_id.is_not(None))
+        .group_by(SyncJob.source_document_id)
+        .subquery()
+    )
+    failed_ids = db.scalars(
+        select(SyncJob.id).join(latest, SyncJob.id == latest.c.job_id)
+        .where(SyncJob.status == SyncStatus.failed).order_by(SyncJob.id).limit(max_jobs)
+    ).all()
+    report = RunReport()
+    for failed_id in failed_ids:
+        report.results.append(retry_job(db, failed_id, storage=storage, embedder=embedder, user=user))
+    return report
 # --- Suivi des traitements (API) -------------------------------------------------------------------------------
 
 def _job_out(job: SyncJob, title: str | None) -> SyncJobOut:

@@ -23,6 +23,7 @@ from app.schemas.synchronisation import (
     DocumentChangeOut,
     SyncJobDetail,
     SyncJobOut,
+    SyncJobResult,
     SyncRunReport,
 )
 from app.services import document_changes as changes_service
@@ -114,3 +115,35 @@ def list_jobs(
 )
 def job_detail(db: DbSession, user: SyncReader, job_id: Annotated[int, Path(ge=1)]) -> SyncJobDetail:
     return sync_service.job_detail(db, user, job_id)
+
+
+# --- SA-50 : relance des traitements échoués ------------------------------------------------------------------------
+
+@router.post(
+    "/traitements/relancer-echecs",
+    response_model=SyncRunReport,
+    summary="Relancer tous les traitements échoués (admin)",
+    description="Relance, pour chaque document, son dernier traitement s'il a échoué. Les passages sont "
+    "remplacés : une relance ne crée jamais de doublon.",
+    responses=_RESPONSES,
+)
+def retry_failed(db: DbSession, user: SyncManager, storage: Storage, embedder: Embedder) -> SyncRunReport:
+    report = sync_service.retry_failed_jobs(db, storage=storage, embedder=embedder, user=user,
+                                            max_jobs=get_settings().sync_worker_batch_size)
+    return sync_service.run_report_out(report)
+
+
+@router.post(
+    "/traitements/{job_id}/relancer",
+    response_model=SyncJobResult,
+    summary="Relancer un traitement échoué (admin)",
+    description="Crée et exécute immédiatement un nouveau traitement du même document. 409 si le traitement "
+    "n'a pas échoué ou si le document a déjà été retraité depuis.",
+    responses={code: ERROR_RESPONSES[code] for code in (401, 403, 404, 409)},
+)
+def retry_job(
+    db: DbSession, user: SyncManager, storage: Storage, embedder: Embedder, job_id: Annotated[int, Path(ge=1)]
+) -> SyncJobResult:
+    result = sync_service.retry_job(db, job_id, storage=storage, embedder=embedder, user=user)
+    return SyncJobResult(job_id=result.job_id, document_id=result.document_id, status=result.status,
+                         chunks=result.chunks, error=result.error)
