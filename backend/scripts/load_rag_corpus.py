@@ -33,6 +33,7 @@ from app.core.config import get_settings
 from app.core.storage import LocalDocumentStorage, get_document_storage
 from app.models import DocumentChunk, Institution, Program, SourceDocument, User
 from app.models.catalog import SourceDocumentStatus
+from app.rag.chunking import ChunkingConfig
 from app.rag.embeddings import EmbeddingClient
 from app.services import documents as docs
 from app.services.document_indexing import index_document
@@ -92,6 +93,8 @@ def load_corpus(
     admin: User,
     storage: LocalDocumentStorage,
     embedder: EmbeddingClient | None,
+    *,
+    chunking: ChunkingConfig | None = None,
 ) -> dict[str, LoadedDocument]:
     """Importe (et indexe si ``embedder`` est fourni) les 12 documents ; renvoie l'état final par clé."""
     ids: dict[str, int] = {}
@@ -103,7 +106,7 @@ def load_corpus(
         # Indexer AVANT de publier : une version remplacée ne peut plus être indexée.
         if (embedder is not None and document.status in INDEXABLE
                 and not _chunks(db, document_id, embedder.model)):
-            index_document(db, document, storage=storage, embedder=embedder, user=admin)
+            index_document(db, document, storage=storage, embedder=embedder, user=admin, config=chunking)
         if item.final in ("published", "superseded") and document.status == SourceDocumentStatus.draft:
             docs.publish_document(db, admin, document_id)
     loaded: dict[str, LoadedDocument] = {}

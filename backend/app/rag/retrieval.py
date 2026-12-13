@@ -18,6 +18,7 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,7 +28,8 @@ from app.core.errors import ServiceUnavailableError, UnprocessableError
 from app.models import Institution
 from app.models.catalog import SourceDocumentType
 from app.rag.embeddings import EmbeddingClient, EmbeddingError
-from app.rag.vector_store import Audience, ChunkHit, search_chunks
+from app.rag.query_rewrite import expand_query
+from app.rag.vector_store import Audience, ChunkHit, search_chunks, search_chunks_lexical
 
 # Au-delà de ce taux de mots communs, deux passages sont considérés comme des doublons.
 NEAR_DUPLICATE_JACCARD = 0.85
@@ -44,6 +46,7 @@ class RetrievalResult:
     duplicates_removed: int   # doublons écartés
     min_score: float
     top_k: int
+    search_mode: str = "vector"
 
 
 def _normalize(text: str) -> str:
@@ -103,6 +106,8 @@ def retrieve(
     program_id: int | None = None,
     doc_types: Sequence[SourceDocumentType] | None = None,
     audience: Audience = Audience.public,
+    search_mode: Literal["vector", "hybrid"] | None = None,
+    query_expansion: bool | None = None,
 ) -> RetrievalResult:
     """Passages les plus pertinents pour la question, issus uniquement de documents publiés et autorisés."""
     settings = get_settings()
@@ -113,16 +118,36 @@ def retrieve(
         raise UnprocessableError(f"Question trop longue (maximum {settings.chat_message_max_chars} caractères).")
     top_k = top_k or settings.rag_top_k
     min_score = settings.rag_min_score if min_score is None else min_score
+    search_mode = search_mode or settings.rag_search_mode
+    query_expansion = settings.rag_query_expansion if query_expansion is None else query_expansion
+    search_text = expand_query(question) if query_expansion else question
 
     try:
-        query_vector = embedder.embed_query(question)
+        query_vector = embedder.embed_query(search_text)
     except EmbeddingError as exc:
         raise ServiceUnavailableError("Service de recherche momentanément indisponible : réessayer plus tard.") from exc
 
-    hits = search_chunks(
-        db, query_vector, model=embedder.model, limit=top_k * CANDIDATE_FACTOR, audience=audience,
-        institution_ids=institution_ids, program_id=program_id, doc_types=doc_types, min_score=min_score,
-    )
+    filters = {"model": embedder.model, "audience": audience, "institution_ids": institution_ids,
+               "program_id": program_id, "doc_types": doc_types}
+    hits = search_chunks(db, query_vector, limit=top_k * CANDIDATE_FACTOR, min_score=min_score, **filters)
+    if search_mode == "hybrid":
+        lexical = search_chunks_lexical(db, search_text, query_vector, limit=top_k * CANDIDATE_FACTOR, **filters)
+        hits = fuse_rrf(hits, [h for h in lexical if h.score >= min_score], k=settings.rag_hybrid_rrf_k)
     passages, duplicates = deduplicate(hits, top_k=top_k, max_per_document=settings.rag_max_passages_per_document)
     return RetrievalResult(question=question, passages=passages, candidates=len(hits),
-                           duplicates_removed=duplicates, min_score=min_score, top_k=top_k)
+                           duplicates_removed=duplicates, min_score=min_score, top_k=top_k, search_mode=search_mode)
+
+
+def fuse_rrf(vector_hits: Sequence[ChunkHit], lexical_hits: Sequence[ChunkHit], *, k: int = 60) -> list[ChunkHit]:
+    """Reciprocal Rank Fusion : score = Σ 1 / (k + rang) sur les deux classements (SA-58).
+
+    Les deux listes ne contiennent QUE des passages autorisés et au-dessus du seuil de similarité vectorielle :
+    la fusion change l'ordre, jamais les règles d'accès ni l'abstention (« aucun passage fiable »).
+    """
+    fused: dict[int, float] = {}
+    by_id: dict[int, ChunkHit] = {}
+    for ranking in (vector_hits, lexical_hits):
+        for rank, hit in enumerate(ranking, start=1):
+            fused[hit.chunk_id] = fused.get(hit.chunk_id, 0.0) + 1.0 / (k + rank)
+            by_id.setdefault(hit.chunk_id, hit)
+    return [by_id[i] for i in sorted(fused, key=lambda i: (-fused[i], -by_id[i].score, i))]

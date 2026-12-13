@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     rag_top_k: int = Field(default=5, ge=1, le=20)
     rag_min_score: float = Field(default=0.45, ge=0.0, le=1.0)
     rag_max_passages_per_document: int = Field(default=3, ge=1, le=20)
+    # SA-58 : mode de recherche (vector = pgvector seul ; hybrid = pgvector + plein texte fusionnés par RRF) et
+    # enrichissement des questions en dialecte. Valeurs par défaut inchangées tant que les mesures bge-m3 réelles
+    # n'ont pas montré de gain (docs/rag_evaluation.md).
+    rag_search_mode: Literal["vector", "hybrid"] = "vector"
+    rag_query_expansion: bool = False
+    rag_hybrid_rrf_k: int = Field(default=60, ge=1, le=1000)
     # --- LLM (epic SA-30) : serveur OpenAI-compatible (Ollama, vLLM, TGI...). Choix du modèle : docs/llm_selection.md
     llm_provider: Literal["openai_compatible", "fake"] = "openai_compatible"
     llm_base_url: str = "http://localhost:11434/v1"

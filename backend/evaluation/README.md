@@ -97,5 +97,6 @@ Ces tests n'utilisent ni la base ni le réseau.
 | Tâche | Livrable |
 |---|---|
 | **SA-57** Préparer les questions de test du RAG | corpus FICTIF de 12 documents [`rag/corpus.py`](rag/corpus.py), 93 questions [`rag/data/rag_questions.jsonl`](rag/data/rag_questions.jsonl), chargement et contrôles [`rag/dataset.py`](rag/dataset.py), import en base [`scripts/load_rag_corpus.py`](../scripts/load_rag_corpus.py) |
+| **SA-58** Évaluer et améliorer la recherche | métriques [`rag/metrics.py`](rag/metrics.py), banc [`rag/run_rag_eval.py`](rag/run_rag_eval.py), résultats [`rag/results/`](rag/results/) (embeddings factices = test fonctionnel lexical), recherche hybride et enrichissement des questions en dialecte (`RAG_SEARCH_MODE`, `RAG_QUERY_EXPANSION`, désactivés par défaut) |
 
-Catégories, champs, règles d'annotation et commandes : [`docs/rag_evaluation.md`](../docs/rag_evaluation.md).
+Catégories, protocole, résultats, analyse et commandes (y compris installation de bge-m3) : [`docs/rag_evaluation.md`](../docs/rag_evaluation.md).
