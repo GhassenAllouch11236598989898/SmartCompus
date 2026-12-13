@@ -4,7 +4,9 @@ FastAPI + PostgreSQL 17/pgvector (`pgvector/pgvector:pg17`, configurable via `PO
 
 > Epic **SA-30** (sélection et intégration du LLM) : chatbot multi-tours `/chat/*` et banc d'évaluation des LLM, voir [section 6](#6-chatbot-llm-epic-sa-30).
 >
-> Hors périmètre : `/auth/*`, `/me`, `/equivalences`, `/preinscriptions`, `/qcm/*`, `/rendez-vous`, `/dossiers/me`, `/responsable/*`, agents LangGraph, pipeline RAG, STT/TTS, emails. Les tables correspondantes existent déjà.
+> Epic **SA-39** (documents officiels et RAG) : [section 9](#9-documents-officiels-et-base-de-connaissances-epic-sa-39) ; évaluation de la recherche (SA-57, SA-58) : [section 10](#10-évaluation-de-la-recherche-rag-sa-57-sa-58) ; **agent SmartCampus** LangGraph (SA-61 à SA-63) : [section 11](#11-agent-smartcampus-sa-61-à-sa-63).
+>
+> Hors périmètre : `/auth/*`, `/me`, `/equivalences`, `/preinscriptions`, `/qcm/*`, `/rendez-vous`, `/dossiers/me`, `/responsable/*`, STT/TTS, emails. Les tables correspondantes existent déjà (préinscriptions et rendez-vous sont créés uniquement par l'exécution d'une action de l'agent validée par un responsable, section 11).
 
 ## 1. Démarrage (une commande)
 
@@ -149,19 +151,22 @@ backend/
 ├── app/
 │   ├── llm/             client LLM OpenAI-compatible, détection de langue, prompts, mémoire (SA-30)
 │   ├── rag/             extraction PDF/DOCX, découpage, embeddings, base vectorielle pgvector (SA-39)
+│   ├── agents/          agent LangGraph : supervisor, outils en liste blanche, garde-fous (SA-61 à SA-63)
 │   ├── core/            config, database (engines), security (bcrypt/JWT), errors, ai_sql (garde-fou SQL IA)
 │   ├── models/          SQLAlchemy : catalog (SA-12), identity + applications (SA-13), documents (SA-14)
 │   ├── schemas/         Pydantic v2 (pagination, sources, formations/tarifs/conditions)
 │   ├── repositories/    requêtes SQL (programs, dossier_scope = périmètre des responsables)
 │   ├── services/        règles métier (visibilité, RBAC par établissement, archivage, audit)
 │   └── api/             deps (JWT/RBAC) + v1/endpoints (health, formations, chat)
-├── alembic/versions/    0001 schéma + triggers, 0002 vues ai_views + privilèges, 0003 mémoire des conversations
-├── evaluation/          SA-31 : questions, jeu dialecte/Arabizi, comparaison des LLM, notebook Colab
+├── alembic/versions/    0001 schéma + triggers, 0002 vues ai_views + privilèges, 0003 mémoire des conversations,
+│                        … 0006 demandes d'action de l'agent (SA-63)
+├── evaluation/          SA-31 : comparaison des LLM ; rag/ : corpus FICTIF et banc d'évaluation RAG (SA-57, SA-58)
 ├── seeds/seed.py        données DEMO idempotentes
 ├── docker/              init Postgres (rôles, bases, pgvector) + entrypoint API
 ├── docs/                erd.md, data_dictionary.md, normalisation.md, security.md, backlog_suggestions.md
 ├── requests/            collection .http
-├── scripts/             gen_docs, issue_token, print_ddl, index_documents + rag_demo (SA-46), sample_documents
+├── scripts/             gen_docs, issue_token, print_ddl, index_documents + rag_demo (SA-46), sample_documents,
+│                        load_rag_corpus (SA-57), agent_demo (SA-61 à SA-63)
 ├── tests/               pytest (migrations, seed, règles DB, ai_readonly, périmètre, API, plateforme)
 ├── docker-compose.yml, Dockerfile, .env.example, SEED_DATA_NOTES.md
 ```
@@ -174,6 +179,10 @@ backend/
 - [docs/llm_selection.md](docs/llm_selection.md) : sélection du LLM (SA-31)
 - [docs/rag_ingestion.md](docs/rag_ingestion.md) : documents officiels et base de connaissances RAG (SA-39)
 - [docs/security.md](docs/security.md) : rôles PostgreSQL, outil SQL de l'IA, données personnelles
+- [docs/rag_evaluation.md](docs/rag_evaluation.md) : corpus FICTIF, questions et évaluation de la recherche RAG (SA-57, SA-58)
+- [docs/agentic_architecture.md](docs/agentic_architecture.md) : architecture de l'agent LangGraph (SA-61)
+- [docs/tool_calling.md](docs/tool_calling.md) : outils de l'agent et appels dynamiques (SA-62)
+- [docs/agent_security.md](docs/agent_security.md) : validation humaine des actions, injections, journalisation (SA-63)
 - [SEED_DATA_NOTES.md](SEED_DATA_NOTES.md) : **données fictives à remplacer**
 - [docs/backlog_suggestions.md](docs/backlog_suggestions.md) : idées hors sprint
 
@@ -201,3 +210,66 @@ docker compose exec api python -m scripts.index_documents --all      # (ré)inde
 docker compose exec api python -m scripts.index_documents --reembed  # revectoriser les passages DEMO du seed
 ```
 
+## 10. Évaluation de la recherche RAG (SA-57, SA-58)
+
+Corpus **FICTIF** de 12 documents généré à partir du seed : 9 publiés et 3 témoins (version remplacée, brouillon,
+note interne). Il est accompagné de 93 questions en français, Arabizi, tunisien et mélange, dont des questions sans
+réponse. Métriques : P@K, R@K, Hit@K, MRR, NDCG, abstention et **fuites**.
+Détails et résultats : [docs/rag_evaluation.md](docs/rag_evaluation.md).
+
+```bash
+docker compose exec api python -m scripts.load_rag_corpus --export /tmp/corpus             # fichiers du corpus, base intacte
+docker compose exec api python -m evaluation.rag.run_rag_eval --embeddings fake --quick --limit 20  # essai rapide
+docker compose exec api python -m evaluation.rag.run_rag_eval --embeddings configured      # avec bge-m3 (Ollama)
+```
+
+Les mesures publiées utilisent des embeddings **factices** (lexicaux), car Ollama est absent du poste de développement.
+Elles valident le banc et les règles d'accès : **0 fuite**. En revanche, elles ne mesurent pas la qualité de bge-m3 ;
+le seuil de 0,45 reste à recalibrer avec le vrai modèle.
+
+## 11. Agent SmartCampus (SA-61 à SA-63)
+
+Agent **LangGraph** : un Supervisor (intention par règles, repli LLM validé) répartit le travail entre des agents
+spécialisés.
+
+- **Information** : catalogue officiel et documents RAG publics.
+- **Profil** : mémoire du candidat.
+- **Orientation** : recommandations expliquées et enregistrées pour relecture.
+- **Action** : propositions de démarches.
+
+Les agents n'appellent que des **outils en liste blanche** (15), avec des arguments validés. Le LLM ne fait que
+rédiger la réponse à partir de **faits vérifiés** ; il n'exécute ni SQL, ni Python, ni commande système.
+
+La route `/chat/messages` et le frontend ne sont pas modifiés.
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| POST | `/agent/messages` | `X-Session-Token` (+ JWT candidat facultatif). Renvoie la réponse, la langue, l'intention, les outils appelés et leur statut, les sources, les recommandations, les actions proposées, la trace du graphe. |
+| GET | `/agent/outils` | Description des outils (nom, agent, lecture/écriture, schéma des arguments). |
+| GET | `/agent/actions?statut=` | Demandes d'action : celles du périmètre d'un responsable, d'un candidat ou de la session. |
+| POST | `/agent/actions/{id}/confirmer` | Confirmation par le **candidat authentifié** depuis la session d'origine. |
+| POST | `/agent/actions/{id}/annuler` | Annulation par le propriétaire. |
+| POST | `/agent/actions/{id}/valider` | **Responsable humain** de l'établissement (ou responsable d'entretien pour un rendez-vous) : le backend exécute alors l'action. |
+| POST | `/agent/actions/{id}/rejeter` | Rejet avec motif obligatoire. |
+
+**Sécurité (SA-63).** Une préinscription ou un rendez-vous passe par les étapes suivantes :
+**proposé** par l'agent → **confirmé** par le candidat → **validé** par un responsable → **exécuté** par le backend
+(ou `failed` avec motif).
+
+- Un visiteur ne peut rien confirmer.
+- Un compte du personnel ne peut pas préparer de démarche via l'agent.
+- La base impose un relecteur humain (trigger) et interdit les suppressions.
+- Chaque appel d'outil est journalisé dans `audit_log`, sans les valeurs des arguments.
+- Les injections, directes ou cachées dans un document, sont signalées et neutralisées.
+- Délais par outil et par tour.
+
+```bash
+docker compose exec api python -m scripts.agent_demo --fake   # 7 scénarios FR / tunisien / Arabizi, transaction annulée
+docker compose exec api python -m scripts.agent_demo          # avec le LLM et les embeddings configurés (Ollama)
+docker compose exec api python -m pytest tests/test_agent_graph.py tests/test_agent_tools.py tests/test_agent_api.py \
+    tests/test_agent_actions.py tests/test_agent_security.py -q --no-cov
+```
+
+Variables : `AGENT_MAX_STEPS`, `AGENT_INTENT_LLM_FALLBACK`, `AGENT_MAX_TOOL_CALLS`, `AGENT_LLM_TOOL_SELECTION`,
+`AGENT_TOOL_TIMEOUT_S`, `AGENT_TURN_TIMEOUT_S`, `AGENT_ACTION_TTL_HOURS`. Documentation :
+[architecture](docs/agentic_architecture.md), [outils](docs/tool_calling.md), [sécurité](docs/agent_security.md).
