@@ -14,6 +14,7 @@ from pydantic import Field
 
 from app.agents.messages import text
 from app.agents.programs import visible_programs
+from app.agents.sanitize import neutralize, sanitize_hit
 from app.agents.state import AgentContext
 from app.agents.tools.base import ToolArgs, ToolResult, tool
 from app.core.errors import ServiceUnavailableError
@@ -177,11 +178,13 @@ def search_official_documents(ctx: AgentContext, args: SearchArgs) -> ToolResult
         return ToolResult(status="unavailable", notices=[text("documents_unavailable", language)])
     if not retrieval.passages:
         return ToolResult(status="not_found", notices=[rag_service.not_found_message(language)])
-    passages = retrieval.passages
+    # SA-63 : les instructions cachées dans un document sont neutralisées avant le LLM ET avant les extraits affichés.
+    passages = [sanitize_hit(hit) for hit in retrieval.passages]
     context = rag_service.conversation_context(ctx.db, ctx.conversation)
-    messages = build_rag_messages(retrieval.question, passages, language=language,
+    question, _ = neutralize(retrieval.question)  # même règle pour la question que pour les passages
+    messages = build_rag_messages(question, passages, language=language,
                                   memory_prompt=context.memory_prompt, history=context.history)
-    numbered = list(enumerate(retrieval.passages, start=1))
+    numbered = list(enumerate(passages, start=1))
     try:
         generated = generate_answer(ctx.llm, messages, len(passages))
     except LLMError:  # passages renvoyés tels quels, sans réponse rédigée

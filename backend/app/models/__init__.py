@@ -1,5 +1,6 @@
 """Import de tous les modèles pour qu'ils soient enregistrés dans Base.metadata (Alembic)."""
 
+from app.models.agent import AgentActionRequest, AgentActionStatus, AgentActionType
 from app.models.applications import (
     Appointment,
     AuditLog,

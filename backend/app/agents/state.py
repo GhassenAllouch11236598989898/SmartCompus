@@ -56,6 +56,7 @@ class AgentState(TypedDict, total=False):
     plan_source: str                      # "rules" | "llm" | "none"
     route: str                            # dernier nœud choisi par le Supervisor
     steps: int                            # passages par le Supervisor (protection contre les boucles)
+    security_flags: list[str]             # SA-63 : catégories d'injection détectées dans le message
     # --- résultats des agents (cumulés)
     facts: Annotated[list[str], operator.add]
     sources: Annotated[list[dict[str, Any]], operator.add]

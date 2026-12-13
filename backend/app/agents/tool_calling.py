@@ -21,7 +21,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from app.agents import guard
+from app.agents.messages import text
 from app.agents.programs import visible_programs
+from app.agents.sanitize import as_data
 from app.agents.state import AgentContext, PlanStep
 from app.agents.tools.base import AgentTool, ToolResult
 from app.agents.tools.registry import REGISTRY, ToolRegistry, UnknownToolError
@@ -76,9 +79,16 @@ def validate_call(registry: ToolRegistry, name: str, args: dict[str, Any]) -> tu
 
 def execute_call(ctx: AgentContext, name: str, args: dict[str, Any], *, origin: str = "rules",
                  registry: ToolRegistry = REGISTRY) -> tuple[ToolCallRecord, ToolResult]:
-    """Valide puis exécute un appel d'outil ; ne lève que les erreurs imprévues (bug)."""
+    """Valide, autorise puis exécute un appel d'outil, et le journalise ; ne lève que les erreurs imprévues."""
+    record, result = _execute(ctx, name, args, origin=origin, registry=registry)
+    guard.audit(ctx, record.as_dict())
+    return record, result
+
+
+def _execute(ctx: AgentContext, name: str, args: dict[str, Any], *, origin: str,
+             registry: ToolRegistry) -> tuple[ToolCallRecord, ToolResult]:
     record = ToolCallRecord(tool=str(name)[:64], agent=None, kind=None, origin=origin, status="ok",
-                            argument_names=sorted(args) if isinstance(args, dict) else None)
+                            argument_names=sorted(map(str, args))[:20] if isinstance(args, dict) else None)
     try:
         tool, parsed = validate_call(registry, name, args)
     except UnknownToolError:
@@ -89,6 +99,13 @@ def execute_call(ctx: AgentContext, name: str, args: dict[str, Any], *, origin: 
         fields = sorted({".".join(str(p) for p in e["loc"]) for e in exc.errors()})
         return record, ToolResult(status="invalid_arguments", data={"fields": fields})
     record.agent, record.kind = tool.agent, tool.kind.value
+    language = ctx.extras.get("language")
+    if refusal := guard.authorize(ctx, tool):
+        record.status, record.error = "refused", refusal
+        return record, ToolResult(status="refused", notices=[text("action_forbidden", language)])
+    if guard.turn_expired(ctx):
+        record.status, record.error = "timeout", "turn_timeout"
+        return record, ToolResult(status="timeout", notices=[text("tool_timeout", language)])
     start = time.perf_counter()
     try:
         result = tool.handler(ctx, parsed)
@@ -96,6 +113,9 @@ def execute_call(ctx: AgentContext, name: str, args: dict[str, Any], *, origin: 
         result = ToolResult(status=_status_of(exc), data={"reason": exc.code})
         record.error = exc.code
     record.duration_ms = round((time.perf_counter() - start) * 1000, 1)
+    if guard.tool_too_slow(record.duration_ms):  # résultat écarté : on ne répond pas avec un service défaillant
+        record.error = "tool_timeout"
+        result = ToolResult(status="timeout", notices=[text("tool_timeout", language)])
     record.status = result.status
     return record, result
 
@@ -122,7 +142,7 @@ def plan_with_llm(ctx: AgentContext, message: str, *, max_calls: int, llm: LLMCl
     system = PLANNER_SYSTEM.format(max_calls=max_calls, formations=formations,
                                    tools=json.dumps(registry.describe(), ensure_ascii=False))
     try:
-        raw = llm.chat([ChatMessage("system", system), ChatMessage("user", message[:2000])],
+        raw = llm.chat([ChatMessage("system", system), ChatMessage("user", as_data(message[:2000]))],
                        temperature=0.0, max_tokens=300, json_mode=True).content
         proposed = LLMToolPlan.model_validate(parse_json_object(raw) or {}).tool_calls
     except (LLMError, ValidationError):

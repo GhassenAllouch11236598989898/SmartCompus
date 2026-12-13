@@ -88,6 +88,11 @@ class Settings(BaseSettings):
     # outils par le LLM (JSON validé) quand l'intention n'a pas été reconnue par les règles.
     agent_max_tool_calls: int = Field(default=8, ge=1, le=20)
     agent_llm_tool_selection: bool = True
+    # --- Sécurité des actions (SA-63, docs/agent_security.md) : durée maximale d'un outil et d'un tour (au-delà :
+    # résultat écarté / étapes restantes abandonnées) ; validité d'une demande d'action non validée.
+    agent_tool_timeout_s: float = Field(default=30.0, gt=0, le=300)
+    agent_turn_timeout_s: float = Field(default=120.0, gt=0, le=600)
+    agent_action_ttl_hours: int = Field(default=72, ge=1, le=720)
 
     @property
     def cors_origin_list(self) -> list[str]:

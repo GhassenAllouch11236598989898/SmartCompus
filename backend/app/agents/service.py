@@ -20,15 +20,16 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.agents import guard
 from app.agents.graph import agent_graph, recursion_limit
 from app.agents.messages import text
 from app.agents.state import AgentContext, AgentState
 from app.core.config import get_settings
-from app.core.errors import ConflictError, UnprocessableError
+from app.core.errors import ConflictError, ForbiddenError, UnprocessableError
 from app.llm.client import LLMClient
 from app.llm.language import detect_language
 from app.llm.memory import MAX_QUESTIONS, ConversationMemory
-from app.models import Conversation, Message, User
+from app.models import Candidate, Conversation, Message, User
 from app.models.applications import ConversationStatus, MessageLanguage, MessageSender
 from app.rag.embeddings import EmbeddingClient
 from app.schemas.agent import AgentReply
@@ -82,9 +83,19 @@ def _note_question(memory: ConversationMemory, content: str, language: str) -> N
     memory.turns += 1
 
 
+def assert_conversation_owner(db: Session, conversation: Conversation, user: User | None) -> None:
+    """Une conversation rattachée à un candidat n'est utilisable avec un JWT que par ce candidat (SA-63)."""
+    if user is None or conversation.candidate_id is None:
+        return
+    candidate_id = db.scalar(select(Candidate.id).where(Candidate.user_id == user.id))
+    if candidate_id != conversation.candidate_id:
+        raise ForbiddenError("Cette conversation appartient à un autre compte.")
+
+
 def run_agent(db: Session, llm: LLMClient, embedder: EmbeddingClient, conversation: Conversation, content: str,
               *, user: User | None = None) -> AgentTurn:
     content = validate_message(content, conversation)
+    assert_conversation_owner(db, conversation, user)
     start = time.perf_counter()
     stored = dict(conversation.memory or {})
     agent_memory = dict(stored.get(AGENT_MEMORY_KEY) or {})
@@ -93,6 +104,7 @@ def run_agent(db: Session, llm: LLMClient, embedder: EmbeddingClient, conversati
     _note_question(memory, content, guess.language.value)
     ctx = AgentContext(db=db, llm=llm, embedder=embedder, conversation=conversation, memory=memory, user=user,
                        extras={"last_program_ids": agent_memory.get("last_program_ids") or []})
+    guard.start_turn(ctx)
 
     state = run_graph(ctx, content)
     answer = (state.get("answer") or "").strip() or text("error", guess.language.value)

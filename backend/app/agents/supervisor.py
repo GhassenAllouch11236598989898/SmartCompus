@@ -18,12 +18,16 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
+from app.agents import guard
 from app.agents.intents import Intent, classify
 from app.agents.programs import resolve_programs
+from app.agents.sanitize import find_injections
 from app.agents.state import AgentState, PlanStep, ctx_of
 from app.agents.tool_calling import ToolCallRecord, plan_with_llm
 from app.agents.tools.registry import REGISTRY
 from app.core.config import get_settings
+from app.models import AuditLog
+from app.models.applications import ActorType
 from app.llm.language import detect_language
 from app.llm.memory import extract_profile
 from app.llm.text import normalize
@@ -143,7 +147,12 @@ def understand(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                                      program_ids=program_ids, profile_updates=updates)
     settings = get_settings()
     plan_source, rejected = "rules" if plan else "none", []
-    if decision.source != "rules" and settings.agent_llm_tool_selection:
+    flags = find_injections(message)
+    if flags:  # SA-63 : jamais de sélection d'outils par le LLM sur un message suspect ; trace sans contenu
+        ctx.db.add(AuditLog(actor_type=ActorType.ai_agent, actor_user_id=ctx.user.id if ctx.user else None,
+                            action="agent.injection_suspected", entity_type="conversations",
+                            entity_id=ctx.conversation.id, details={"categories": flags}))
+    if decision.source != "rules" and settings.agent_llm_tool_selection and not flags:
         llm_plan, rejected = plan_with_llm(ctx, message, max_calls=settings.agent_max_tool_calls)
         if llm_plan:
             plan = [s for s in plan if s["tool"] == "update_candidate_profile"] + llm_plan
@@ -151,6 +160,8 @@ def understand(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     plan, dropped = plan[:settings.agent_max_tool_calls], plan[settings.agent_max_tool_calls:]
     rejected += [ToolCallRecord(s["tool"], s["agent"], None, s.get("origin", "rules"), "limit_reached").as_dict()
                  for s in dropped]
+    for record in rejected:
+        guard.audit(ctx, record)
     return {
         "language": language,
         "profile_updates": updates,
@@ -162,6 +173,7 @@ def understand(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         "plan": plan,
         "plan_source": plan_source,
         "tool_calls": rejected,
+        "security_flags": flags,
         "clarification": clarification,
         "steps": 0,
         "trace": ["understand"],

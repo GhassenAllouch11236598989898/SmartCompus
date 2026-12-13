@@ -106,7 +106,7 @@ def test_scenario_4_preinscription_is_prepared_not_executed(api, session, db):
     action = body["actions"][0]
     assert action["type"] == "preinscription" and action["status"] == "proposed"
     assert action["requires"] == ["candidate_confirmation", "staff_validation"]
-    assert "PAS encore enregistrée" in body["reply"]["content"]
+    assert "PAS encore une préinscription" in body["reply"]["content"]
     after = (db.scalar(select(func.count()).select_from(Preinscription)),
              db.scalar(select(func.count()).select_from(Appointment)))
     assert after == before

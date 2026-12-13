@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.agents.state import AgentContext
 
 ToolStatus = Literal["ok", "not_found", "unavailable", "needs_confirmation", "refused", "invalid_arguments",
-                     "unknown_tool", "error"]
+                     "unknown_tool", "timeout", "error"]
 
 
 class ToolKind(str, enum.Enum):

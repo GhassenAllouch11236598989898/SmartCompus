@@ -73,19 +73,31 @@ TEXTS: dict[str, dict[str, str]] = {
         _TN: "ما فما حتى حملة قبول مفتوحة توا للمؤسسة هذي.",
     },
     "action_pending_preinscription": {
-        _FR: "J'ai préparé une demande de préinscription en {program}. Elle n'est PAS encore enregistrée : vous "
-             "devez la confirmer depuis votre compte candidat, puis un responsable de l'établissement la validera.",
-        _AZ: "7adhertlek demande de préinscription fi {program}. Mazelt mich msajla : lazem tconfirmiha men "
-             "compte candidat mte3ek, ba3d responsable mel établissement yvalidiha.",
-        _TN: "حضرتلك طلب تسجيل أولي في {program}. مازال موش مسجل : لازم تأكدو من الحساب متاعك، ومن بعد مسؤول "
-             "من المؤسسة يصادق عليه.",
+        _FR: "J'ai préparé une demande de préinscription en {program} (demande n° {ref}). Ce n'est PAS encore une "
+             "préinscription : confirmez-la depuis votre compte candidat, puis un responsable de l'établissement "
+             "la validera.",
+        _AZ: "7adhertlek demande de préinscription fi {program} (demande n° {ref}). Mazelt mich préinscription : "
+             "lazem tconfirmiha men compte candidat mte3ek, ba3d responsable mel établissement yvalidiha.",
+        _TN: "حضرتلك طلب تسجيل أولي في {program} (طلب عدد {ref}). مازال موش تسجيل : لازم تأكدو من الحساب "
+             "متاعك، ومن بعد مسؤول من المؤسسة يصادق عليه.",
     },
     "action_pending_appointment": {
-        _FR: "J'ai préparé une demande de rendez-vous ({target}). Elle n'est PAS encore fixée : confirmez-la "
-             "depuis votre compte candidat ; un responsable proposera ensuite la date.",
-        _AZ: "7adhertlek demande de rendez-vous ({target}). Mazel mich fixé : confirmih men compte mte3ek, "
-             "ba3d responsable y9olek 3al date.",
-        _TN: "حضرتلك طلب موعد ({target}). مازال موش مثبت : أكدو من الحساب متاعك، ومن بعد مسؤول يعطيك التاريخ.",
+        _FR: "J'ai préparé une demande de rendez-vous ({target}, demande n° {ref}). Le rendez-vous n'est PAS encore "
+             "fixé : confirmez la demande depuis votre compte candidat ; un responsable fixera ensuite la date.",
+        _AZ: "7adhertlek demande de rendez-vous ({target}, demande n° {ref}). Mazel mich fixé : confirmiha men "
+             "compte mte3ek, ba3d responsable y9olek 3al date.",
+        _TN: "حضرتلك طلب موعد ({target}، طلب عدد {ref}). مازال موش مثبت : أكدو من الحساب متاعك، ومن بعد مسؤول "
+             "يعطيك التاريخ.",
+    },
+    "action_forbidden": {
+        _FR: "Cette démarche ne peut être préparée que par le candidat lui-même (compte candidat ou visiteur).",
+        _AZ: "El démarche hedhi ynajem y7adherha ken el candidat bidou.",
+        _TN: "الإجراء هذا ينجم يحضرو كان المترشح بيدو.",
+    },
+    "tool_timeout": {
+        _FR: "Un service a mis trop de temps à répondre : une partie de la réponse n'a pas pu être obtenue.",
+        _AZ: "Service tawwel barcha : jeweb partie mel talba ma najemtech nekhou.",
+        _TN: "خدمة طولت برشا : جزء من الجواب ما نجمتش نجيبو.",
     },
     "step_limit": {
         _FR: "Votre demande comporte trop d'étapes : j'ai répondu à la première partie. Posez la suite dans un "

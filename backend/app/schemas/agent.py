@@ -1,10 +1,11 @@
 """SA-62 — Schémas de l'API de l'agent (``/agent``). Champs JSON en anglais snake_case, comme le reste de l'API."""
 
-from typing import Any, Literal
+from datetime import datetime
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.models.applications import MessageLanguage
+from app.models.applications import AppointmentMode, MessageLanguage
 from app.schemas.chat import CandidateMemory, ChatMessageOut
 
 
@@ -96,3 +97,52 @@ class ToolDescription(BaseModel):
     agent: str
     kind: Literal["read", "write"]
     parameters: dict[str, Any]
+
+
+# --- SA-63 : demandes d'action et validation humaine ------------------------------------------------------------
+
+class AgentActionOut(BaseModel):
+    id: int
+    type: str
+    status: str = Field(description="proposed, confirmed, approved, rejected, executed, failed, cancelled, expired")
+    institution: str
+    formation_id: int | None
+    formation: str | None
+    candidate_id: int | None
+    payload: dict[str, Any]
+    expires_at: datetime
+    confirmed_at: datetime | None
+    reviewed_at: datetime | None
+    review_comment: str | None
+    executed_at: datetime | None
+    result_entity_type: str | None = Field(description="Entité créée par le backend (preinscriptions, appointments)")
+    result_entity_id: int | None
+    failure_reason: str | None
+    created_at: datetime
+
+
+class ActionReviewIn(BaseModel):
+    """Validation par un responsable. Pour un rendez-vous : date (future), mode et lieu ou lien sont obligatoires."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    comment: str | None = Field(default=None, max_length=1000)
+    scheduled_at: datetime | None = None
+    duration_minutes: int = Field(default=30, ge=5, le=240)
+    mode: AppointmentMode | None = None
+    location: str | None = Field(default=None, max_length=255)
+    meeting_url: str | None = Field(default=None, max_length=1024, pattern=r"^https://")
+
+    @model_validator(mode="after")
+    def _schedule(self) -> Self:
+        if (self.scheduled_at is None) != (self.mode is None):
+            raise ValueError("scheduled_at et mode vont ensemble")
+        if self.scheduled_at is not None and self.scheduled_at.tzinfo is None:
+            raise ValueError("scheduled_at doit préciser le fuseau horaire")
+        return self
+
+
+class ActionRejectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    comment: str = Field(min_length=3, max_length=1000)

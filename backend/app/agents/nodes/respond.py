@@ -19,6 +19,7 @@ from langchain_core.runnables import RunnableConfig
 from app.agents.intents import Intent
 from app.agents.messages import text
 from app.agents.prompts import AGENT_ANSWER_SYSTEM, AGENT_ANSWER_USER
+from app.agents.sanitize import as_data
 from app.agents.state import AgentContext, AgentState, ctx_of
 from app.llm.client import ChatMessage, LLMError
 from app.llm.language import language_label
@@ -44,7 +45,7 @@ def compose_with_llm(ctx: AgentContext, message: str, facts: list[str],
                      language: MessageLanguage) -> tuple[str, str] | None:
     """(réponse, modèle) rédigée par le LLM à partir des faits ; None si le LLM est indisponible."""
     prompt = [ChatMessage("system", AGENT_ANSWER_SYSTEM.format(language=language_label(language))),
-              ChatMessage("user", AGENT_ANSWER_USER.format(message=message, facts=facts_block(facts)))]
+              ChatMessage("user", AGENT_ANSWER_USER.format(message=as_data(message), facts=as_data(facts_block(facts))))]
     try:
         response = ctx.llm.chat(prompt, temperature=0.2)
     except LLMError:

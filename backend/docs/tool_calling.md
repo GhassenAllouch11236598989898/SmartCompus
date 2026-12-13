@@ -16,7 +16,7 @@ Le code se trouve dans `app/agents/tools/` et `app/agents/tool_calling.py`. La r
 | `@tool(...)` | Décorateur qui déclare un outil à partir d'une fonction. |
 
 Le `status` est fixé **par le backend** : `ok`, `not_found`, `unavailable`, `needs_confirmation`, `refused`,
-`invalid_arguments`, `unknown_tool`, `limit_reached` ou `error`. Le LLM ne décide jamais qu'une opération a réussi.
+`invalid_arguments`, `unknown_tool`, `limit_reached`, `timeout` (SA-63) ou `error`. Le LLM ne décide jamais qu'une opération a réussi.
 
 ## 2. Registre (`tools/registry.py`) : liste blanche de 15 outils
 
@@ -72,11 +72,13 @@ Chaque appel suit les mêmes étapes :
 1. vérifier que l'outil figure dans le registre, sinon `unknown_tool` ;
 2. valider les arguments (`args_model.model_validate`), sinon `invalid_arguments` avec les **noms** des champs fautifs
    (jamais leurs valeurs) ;
-3. exécuter le handler avec le contexte du backend (session SQL, utilisateur, conversation, LLM, embeddings) ;
-4. convertir les erreurs métier en statut : formation invisible → `not_found`, service indisponible → `unavailable`,
-   accès refusé → `refused` ;
-5. tracer l'appel dans `ToolCallRecord` : outil, agent, type, origine (`rules`, `llm` ou `follow_up`), statut, durée,
-   noms des arguments.
+3. vérifier l'autorisation (SA-63, `guard.authorize`) : un compte du personnel ne peut pas préparer de démarche,
+   sinon `refused` ; vérifier le délai du tour, sinon `timeout` ;
+4. exécuter le handler avec le contexte du backend (session SQL, utilisateur, conversation, LLM, embeddings) ;
+5. convertir les erreurs métier en statut : formation invisible → `not_found`, service indisponible → `unavailable`,
+   accès refusé → `refused` ; outil plus lent que `AGENT_TOOL_TIMEOUT_S` → `timeout` (résultat écarté) ;
+6. tracer l'appel dans `ToolCallRecord` : outil, agent, type, origine (`rules`, `llm` ou `follow_up`), statut, durée,
+   noms des arguments ; depuis SA-63, chaque appel est aussi journalisé dans `audit_log` (`agent.tool_call`).
 
 **Appels séquentiels.** Les étapes s'exécutent dans l'ordre. Le Supervisor passe d'un agent à l'autre jusqu'à la fin du
 plan. Un outil peut demander des appels suivants (`follow_up`). Par exemple, « chnowa ynesbni w 9adech el flous ? »
@@ -175,5 +177,6 @@ Les tests se trouvent dans `tests/test_agent_api.py`, `tests/test_agent_tools.py
   scriptées, valides et malveillantes.
 - Pour un message non reconnu, le LLM est appelé deux fois (intention, puis outils). Ce cas reste minoritaire : les
   règles couvrent les formulations courantes.
-- Les propositions d'action ne sont pas encore persistées à ce stade. La persistance, la confirmation, la validation
-  humaine et l'exécution par le backend relèvent de SA-63 (`docs/agent_security.md`).
+- Depuis SA-63, `prepare_preinscription` et `prepare_appointment` enregistrent une demande `proposed` dans
+  `agent_action_requests` (renvoyée avec `action_id`). La confirmation, la validation humaine et l'exécution par le
+  backend sont décrites dans `docs/agent_security.md`.

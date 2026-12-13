@@ -210,7 +210,7 @@ def test_preinscription_is_only_proposed(db, conversation, llm):
     assert state["intent"] == "preinscription"
     assert state["actions"][0]["status"] == "proposed" and state["actions"][0]["type"] == "preinscription"
     assert state["tool_calls"][-1]["status"] == "needs_confirmation"
-    assert "mich msajla" in state["answer"]  # message du backend, en Arabizi
+    assert "Mazelt mich préinscription" in state["answer"]  # message du backend, en Arabizi
     assert not llm.calls  # aucun fait à reformuler : le LLM n'intervient pas sur une action
 
 
