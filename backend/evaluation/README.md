@@ -91,3 +91,11 @@ python -m pytest tests/test_llm_language.py tests/test_llm_evaluation.py tests/t
 ```
 
 Ces tests n'utilisent ni la base ni le réseau.
+
+## 5. Évaluation de la recherche RAG (story SA-56)
+
+| Tâche | Livrable |
+|---|---|
+| **SA-57** Préparer les questions de test du RAG | corpus FICTIF de 12 documents [`rag/corpus.py`](rag/corpus.py), 93 questions [`rag/data/rag_questions.jsonl`](rag/data/rag_questions.jsonl), chargement et contrôles [`rag/dataset.py`](rag/dataset.py), import en base [`scripts/load_rag_corpus.py`](../scripts/load_rag_corpus.py) |
+
+Catégories, champs, règles d'annotation et commandes : [`docs/rag_evaluation.md`](../docs/rag_evaluation.md).
