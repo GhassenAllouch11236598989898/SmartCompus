@@ -72,7 +72,7 @@ def conversation_context(db: Session, conversation: Conversation | None) -> Conv
                                history=history)
 
 
-def _source(number: int, hit: ChunkHit, cited: bool) -> SourceOut:
+def source_out(number: int, hit: ChunkHit, cited: bool) -> SourceOut:
     excerpt = " ".join(hit.content.split())
     if len(excerpt) > EXCERPT_CHARS:
         excerpt = excerpt[:EXCERPT_CHARS].rsplit(" ", 1)[0] + " […]"
@@ -116,9 +116,9 @@ def answer_question(
                          latency_ms=generated.latency_ms)
 
     if generated.cited:
-        sources = [_source(n, retrieval.passages[n - 1], cited=True) for n in generated.cited]
+        sources = [source_out(n, retrieval.passages[n - 1], cited=True) for n in generated.cited]
     else:  # réponse sans citation : on indique tous les passages fournis au LLM
-        sources = [_source(n, hit, cited=False) for n, hit in enumerate(retrieval.passages, start=1)]
+        sources = [source_out(n, hit, cited=False) for n, hit in enumerate(retrieval.passages, start=1)]
     return RagAnswer(question=retrieval.question, found=True, reason="answered", answer=generated.text,
                      language=language, sources=sources, passages_considered=len(retrieval.passages),
                      model=generated.model, latency_ms=generated.latency_ms)

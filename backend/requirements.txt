@@ -14,3 +14,6 @@ pymupdf>=1.24,<2
 python-docx>=1.1,<2
 # SA-41 — import de fichiers (multipart/form-data)
 python-multipart>=0.0.9,<1
+# SA-61 — orchestration agentique (graphe d'états). Compatibilité vérifiée : aucune mise à jour de pydantic,
+# fastapi, httpx ou SQLAlchemy. Ne pas définir LANGSMITH_* : aucune télémétrie externe.
+langgraph>=1.3,<2

@@ -79,6 +79,11 @@ class Settings(BaseSettings):
     llm_memory_max_chars: int = Field(default=6000, ge=500, le=100_000)
     llm_memory_extraction: Literal["regles", "llm"] = "regles"
     chat_message_max_chars: int = Field(default=2000, ge=50, le=10_000)
+    # --- Agent (SA-61) : orchestration LangGraph de POST /agent/messages (docs/agentic_architecture.md).
+    # Nombre maximal d'étapes du graphe (protection contre les boucles) ; repli LLM pour classer l'intention
+    # quand les règles ne suffisent pas.
+    agent_max_steps: int = Field(default=12, ge=4, le=50)
+    agent_intent_llm_fallback: bool = True
 
     @property
     def cors_origin_list(self) -> list[str]:
