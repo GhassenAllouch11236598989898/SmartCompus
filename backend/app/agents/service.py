@@ -29,8 +29,11 @@ from app.llm.client import LLMClient
 from app.llm.language import detect_language
 from app.llm.memory import MAX_QUESTIONS, ConversationMemory
 from app.models import Conversation, Message, User
-from app.models.applications import ConversationStatus, MessageSender
+from app.models.applications import ConversationStatus, MessageLanguage, MessageSender
 from app.rag.embeddings import EmbeddingClient
+from app.schemas.agent import AgentReply
+from app.schemas.chat import ChatMessageOut
+from app.services.chat import memory_of
 
 logger = logging.getLogger("smartcampus.agent")
 
@@ -117,3 +120,37 @@ def run_agent(db: Session, llm: LLMClient, embedder: EmbeddingClient, conversati
                 state.get("answer_source"), latency)
     return AgentTurn(conversation=conversation, user_message=user_msg, reply=bot_msg, state=state, memory=memory,
                      latency_ms=latency)
+
+
+def _message_out(m: Message) -> ChatMessageOut:
+    return ChatMessageOut(sequence=m.sequence, sender=m.sender, content=m.content,
+                          detected_language=m.detected_language, created_at=m.created_at)
+
+
+def to_reply(turn: AgentTurn) -> AgentReply:
+    """Réponse de l'API : la réponse, ses sources et la trace de ce que le backend a réellement exécuté."""
+    state = turn.state
+    try:
+        language = MessageLanguage(state.get("language") or turn.user_message.detected_language)
+    except ValueError:
+        language = MessageLanguage.unknown
+    return AgentReply(
+        conversation_id=turn.conversation.id,
+        user_message=_message_out(turn.user_message),
+        reply=_message_out(turn.reply),
+        language=language,
+        intent=state.get("intent") or "unknown",
+        intent_source=state.get("intent_source") or "default",
+        plan_source=state.get("plan_source") or "none",
+        answer_source=state.get("answer_source") or "error",
+        sources=state.get("sources") or [],
+        tool_calls=state.get("tool_calls") or [],
+        recommendations=state.get("recommendations") or [],
+        actions=state.get("actions") or [],
+        missing_profile_fields=state.get("missing_fields") or [],
+        next_question=state.get("next_question"),
+        trace=state.get("trace") or [],
+        memory=memory_of(turn.conversation),
+        model=state.get("model"),
+        latency_ms=turn.latency_ms,
+    )

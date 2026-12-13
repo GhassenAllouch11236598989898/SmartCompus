@@ -8,7 +8,9 @@ Deux nœuds du graphe :
   erreur ou nombre maximal d'étapes atteint → nœud de réponse.
 
 Le plan est construit par des **règles** à partir de l'intention : il est déterministe, explicable et testable.
-Chaque étape nomme une opération et l'agent qui en est responsable (``STEP_AGENTS``).
+Chaque étape nomme un outil de la liste blanche (``tools.registry``) et l'agent qui le possède. Si l'intention n'a
+pas été reconnue par les règles, le LLM peut sélectionner les outils (SA-62, ``tool_calling.plan_with_llm``) :
+ses propositions sont validées avant d'entrer dans le plan.
 """
 
 import re
@@ -19,6 +21,8 @@ from langchain_core.runnables import RunnableConfig
 from app.agents.intents import Intent, classify
 from app.agents.programs import resolve_programs
 from app.agents.state import AgentState, PlanStep, ctx_of
+from app.agents.tool_calling import ToolCallRecord, plan_with_llm
+from app.agents.tools.registry import REGISTRY
 from app.core.config import get_settings
 from app.llm.language import detect_language
 from app.llm.memory import extract_profile
@@ -28,25 +32,6 @@ from app.llm.text import normalize
 INFORMATION, PROFILE, ORIENTATION, ACTION = "information", "profile", "orientation", "action"
 RESPOND, ERROR = "respond", "error"
 AGENTS = (INFORMATION, PROFILE, ORIENTATION, ACTION)
-
-# Opération -> agent responsable. Une opération inconnue n'est jamais planifiée.
-STEP_AGENTS: dict[str, str] = {
-    "search_official_documents": INFORMATION,
-    "list_formations": INFORMATION,
-    "get_formation_details": INFORMATION,
-    "get_admission_conditions": INFORMATION,
-    "get_tuition_fees": INFORMATION,
-    "compare_formations": INFORMATION,
-    "extract_candidate_profile": PROFILE,
-    "update_candidate_profile": PROFILE,
-    "get_candidate_profile": PROFILE,
-    "analyze_candidate_interests": ORIENTATION,
-    "recommend_formations": ORIENTATION,
-    "explain_recommendation": ORIENTATION,
-    "prepare_preinscription": ACTION,
-    "prepare_appointment": ACTION,
-    "generate_candidate_quiz": ACTION,
-}
 
 # Intentions qui portent sur une formation précise : sans formation citée, on reprend celle du tour précédent.
 _NEEDS_PROGRAM = {Intent.program_info, Intent.preinscription, Intent.appointment, Intent.quiz,
@@ -60,7 +45,8 @@ _INSTITUTIONS = re.compile(_W + r"(iit|isb)" + _E)
 
 
 def step(tool: str, **args: Any) -> PlanStep:
-    return PlanStep(tool=tool, agent=STEP_AGENTS[tool], args=args)
+    """Étape de plan pour un outil de la liste blanche (KeyError impossible : noms écrits dans le code)."""
+    return PlanStep(tool=tool, agent=REGISTRY.get(tool).agent, args=args, origin="rules")
 
 
 def _program_steps(message: str, program_ids: list[int]) -> list[PlanStep]:
@@ -89,13 +75,16 @@ def build_plan(intent: Intent, secondary: tuple[Intent, ...] | list[Intent], *, 
     if profile_updates:
         steps.append(step("update_candidate_profile", updates=profile_updates))
     single = program_ids[0] if len(program_ids) == 1 else None
-    institution = m.group(1).upper() if (m := _INSTITUTIONS.search(normalize(message))) else None
+    text = normalize(message)
+    institution = m.group(1).upper() if (m := _INSTITUTIONS.search(text)) else None
+    intents = list(dict.fromkeys([intent, *secondary]))
+    wants_fees = bool(_FEES.search(text))
 
-    for current in dict.fromkeys([intent, *secondary]):
+    for current in intents:
         if current == Intent.program_info:
             if program_ids:
                 steps += _program_steps(message, program_ids)
-            else:
+            elif Intent.orientation not in intents:  # avec l'orientation : frais des formations recommandées
                 steps.append(step("search_official_documents", question=message))
         elif current == Intent.comparison:
             if len(program_ids) >= 2:
@@ -111,7 +100,8 @@ def build_plan(intent: Intent, secondary: tuple[Intent, ...] | list[Intent], *, 
             if single is not None:
                 steps.append(step("explain_recommendation", formation_id=single))
             else:
-                steps.append(step("recommend_formations", limit=3))
+                # appel séquentiel : « chnowa ynesbni w 9adech ? » -> recommandations PUIS leurs frais
+                steps.append(step("recommend_formations", limit=3, include_fees=wants_fees))
         elif current == Intent.profile_update:
             steps.append(step("get_candidate_profile"))
         elif current == Intent.preinscription:
@@ -143,12 +133,24 @@ def understand(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     program_ids = resolve_programs(ctx.db, ctx.user, message)
     decision = classify(message, ctx.llm if get_settings().agent_intent_llm_fallback else None,
                         profile_updates=updates, program_count=len(program_ids))
+    if decision.intent == Intent.orientation and program_ids:
+        program_ids = resolve_programs(ctx.db, ctx.user, message, require_type=True)
     if not program_ids and decision.intent in _NEEDS_PROGRAM:
         last = [int(i) for i in ctx.extras.get("last_program_ids", [])]
         if (decision.intent == Intent.comparison and len(last) >= 2) or len(last) == 1:
             program_ids = last  # « combien elle coûte ? » après avoir parlé de la licence
     plan, clarification = build_plan(decision.intent, decision.secondary, message=message,
                                      program_ids=program_ids, profile_updates=updates)
+    settings = get_settings()
+    plan_source, rejected = "rules" if plan else "none", []
+    if decision.source != "rules" and settings.agent_llm_tool_selection:
+        llm_plan, rejected = plan_with_llm(ctx, message, max_calls=settings.agent_max_tool_calls)
+        if llm_plan:
+            plan = [s for s in plan if s["tool"] == "update_candidate_profile"] + llm_plan
+            plan_source, clarification = "llm", None
+    plan, dropped = plan[:settings.agent_max_tool_calls], plan[settings.agent_max_tool_calls:]
+    rejected += [ToolCallRecord(s["tool"], s["agent"], None, s.get("origin", "rules"), "limit_reached").as_dict()
+                 for s in dropped]
     return {
         "language": language,
         "profile_updates": updates,
@@ -158,7 +160,8 @@ def understand(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         "intent_source": decision.source,
         "intent_confidence": decision.confidence,
         "plan": plan,
-        "plan_source": "rules" if plan else "none",
+        "plan_source": plan_source,
+        "tool_calls": rejected,
         "clarification": clarification,
         "steps": 0,
         "trace": ["understand"],

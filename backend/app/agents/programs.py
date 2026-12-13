@@ -70,24 +70,28 @@ def _domains(title: str) -> set[str]:
 _SEPARATORS = re.compile(r"(?<![\w])(?:et|ou|w|walla|wala|wela|vs|versus|avec|m3a|ولا|و|مع)(?![\w])|[,;/+&]")
 
 
-def resolve_programs(db: Session, user: User | None, message: str) -> list[int]:
-    """Identifiants des formations visibles citées dans le message (ordre d'apparition, sans doublon)."""
+def resolve_programs(db: Session, user: User | None, message: str, *, require_type: bool = False) -> list[int]:
+    """Identifiants des formations visibles citées dans le message (ordre d'apparition, sans doublon).
+
+    ``require_type`` : un domaine seul (« j'aime l'informatique ») est un centre d'intérêt, pas une formation
+    citée ; il faut alors un code ou un type de formation (licence, prépa, ingénieur, master).
+    """
     text = normalize(message)
     programs = visible_programs(db, user)
     found: list[int] = []
     for segment in _SEPARATORS.split(text):
-        found += [pid for pid in _resolve_segment(segment, programs) if pid not in found]
-    return found or _resolve_segment(text, programs)
+        found += [pid for pid in _resolve_segment(segment, programs, require_type) if pid not in found]
+    return found or _resolve_segment(text, programs, require_type)
 
 
-def _resolve_segment(text: str, programs: list[ProgramRef]) -> list[int]:
+def _resolve_segment(text: str, programs: list[ProgramRef], require_type: bool = False) -> list[int]:
     by_code = [p.id for p in programs if re.search(f"{_W}{re.escape(p.code.lower())}{_E}", text)]
     if by_code:
         return by_code
     types = {t for t, words in TYPE_KEYWORDS.items() if _has(text, words)}
     domains = {d for d, words in DOMAIN_KEYWORDS.items() if _has(text, words)}
     institutions = {code for code in {p.institution for p in programs} if re.search(f"{_W}{code.lower()}{_E}", text)}
-    if not types and not domains:
+    if not types and (require_type or not domains):
         return []
     found = []
     for p in programs:

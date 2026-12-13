@@ -24,10 +24,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
-from app.agents.nodes.action import action_agent
-from app.agents.nodes.information import information_agent
-from app.agents.nodes.orientation import orientation_agent
-from app.agents.nodes.profile import profile_agent
+from app.agents.nodes import agent_node
 from app.agents.nodes.respond import error_node, respond
 from app.agents.state import AgentState, ctx_of
 from app.agents.supervisor import (
@@ -48,12 +45,8 @@ logger = logging.getLogger("smartcampus.agent")
 
 Node = Callable[[AgentState, RunnableConfig], dict[str, Any]]
 
-AGENT_NODES: dict[str, Node] = {
-    INFORMATION: information_agent,
-    PROFILE: profile_agent,
-    ORIENTATION: orientation_agent,
-    ACTION: action_agent,
-}
+# Chaque agent exécute les outils qui lui appartiennent (tools/*.py, registre en liste blanche).
+AGENT_NODES: dict[str, Node] = {name: agent_node(name) for name in (INFORMATION, PROFILE, ORIENTATION, ACTION)}
 
 
 def guarded(name: str, node: Node) -> Node:

@@ -1,93 +1,80 @@
-"""SA-61 — Agents spécialisés (nœuds du graphe) et exécution de leurs étapes.
+"""SA-61 / SA-62 — Agents spécialisés (nœuds du graphe).
 
-Chaque agent exécute les étapes **consécutives** du plan qui lui reviennent, puis rend la main au Supervisor.
-Une étape produit un ``StepOutput`` : faits vérifiés (pour la réponse), sources, et éventuellement
-recommandations, demandes d'action ou messages du backend. Les erreurs métier attendues (formation introuvable,
-service indisponible, accès refusé) deviennent un statut d'étape ; seules les erreurs imprévues remontent au
-nœud d'erreur du graphe.
+Chaque agent possède un jeu d'outils (``AgentTool.agent``) : Information (catalogue + RAG), Profil, Orientation,
+Action. Un nœud d'agent exécute, dans l'ordre, les étapes **consécutives** du plan qui lui reviennent via
+``tool_calling.execute_call`` (liste blanche, validation Pydantic, trace), puis rend la main au Supervisor.
+
+Appels séquentiels : un outil peut demander des appels suivants (``follow_up``). Ils sont insérés en tête du plan,
+revalidés et comptés dans le budget ``AGENT_MAX_TOOL_CALLS`` ; au-delà, les étapes restantes sont abandonnées et
+tracées (``limit_reached``).
 """
 
-import logging
-import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
-from app.agents.state import AgentContext, AgentState, ctx_of
-from app.core.errors import AppError, ForbiddenError, NotFoundError, ServiceUnavailableError
+from app.agents.state import AgentState, PlanStep, ctx_of
+from app.agents.tool_calling import ToolCallRecord, execute_call
+from app.agents.tools.base import ToolResult
+from app.agents.tools.registry import REGISTRY, UnknownToolError
+from app.core.config import get_settings
 
-logger = logging.getLogger("smartcampus.agent")
-
-
-@dataclass
-class StepOutput:
-    status: str = "ok"  # ok | not_found | unavailable | needs_confirmation | refused | error
-    facts: list[str] = field(default_factory=list)
-    sources: list[dict[str, Any]] = field(default_factory=list)
-    data: dict[str, Any] = field(default_factory=dict)
-    notices: list[str] = field(default_factory=list)
-    recommendations: list[dict[str, Any]] = field(default_factory=list)
-    actions: list[dict[str, Any]] = field(default_factory=list)
-    rag_answer: str | None = None
-    options: list[str] | None = None
-    model: str | None = None
-    missing_fields: list[str] | None = None
-    next_question: str | None = None
+AgentNode = Callable[[AgentState, RunnableConfig], dict[str, Any]]
 
 
-Handler = Callable[..., StepOutput]
+def _follow_ups(result: ToolResult, current_agent: str) -> list[PlanStep]:
+    steps: list[PlanStep] = []
+    for f in result.follow_up:
+        try:
+            agent = REGISTRY.get(f.tool).agent
+        except UnknownToolError:
+            agent = current_agent  # exécuté tout de suite par l'agent courant : refusé (unknown_tool) et tracé
+        steps.append(PlanStep(tool=f.tool, agent=agent, args=f.args, origin="follow_up"))
+    return steps
 
 
-def _status_of(exc: AppError) -> str:
-    if isinstance(exc, ServiceUnavailableError):
-        return "unavailable"
-    if isinstance(exc, NotFoundError):
-        return "not_found"
-    if isinstance(exc, ForbiddenError):
-        return "refused"
-    return "error"
+def merge_result(update: dict[str, Any], result: ToolResult) -> None:
+    for key in ("facts", "sources", "notices", "recommendations", "actions"):
+        update[key] += getattr(result, key)
+    if result.options is not None:
+        update["options"] = result.options
+    if result.rag_answer:
+        update["rag_answer"] = result.rag_answer
+    if result.model:
+        update["model"] = result.model
+    if result.missing_fields is not None:
+        update["missing_fields"] = result.missing_fields
+    if result.next_question:
+        update["next_question"] = result.next_question
 
 
-def run_handler(ctx: AgentContext, handlers: dict[str, Handler], tool: str, args: dict[str, Any]) -> StepOutput:
-    handler = handlers.get(tool)
-    if handler is None:
-        return StepOutput(status="error", data={"reason": "unknown_operation"})
-    try:
-        return handler(ctx, **args)
-    except AppError as exc:
-        return StepOutput(status=_status_of(exc), data={"reason": exc.code})
-
-
-def execute_steps(agent: str, state: AgentState, config: RunnableConfig,
-                  handlers: dict[str, Handler]) -> dict[str, Any]:
+def execute_steps(agent: str, state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Exécute les étapes de tête du plan appartenant à ``agent`` ; renvoie la mise à jour de l'état."""
     ctx = ctx_of(config)
+    budget = get_settings().agent_max_tool_calls
     plan = list(state.get("plan") or [])
     update: dict[str, Any] = {"facts": [], "sources": [], "tool_calls": [], "actions": [], "recommendations": [],
                               "notices": [], "trace": [agent]}
     while plan and plan[0]["agent"] == agent:
         current = plan.pop(0)
-        start = time.perf_counter()
-        out = run_handler(ctx, handlers, current["tool"], current["args"])
-        update["tool_calls"].append({"tool": current["tool"], "agent": agent, "status": out.status,
-                                     "duration_ms": round((time.perf_counter() - start) * 1000, 1)})
-        merge_output(update, out)
+        if ctx.extras.get("tool_calls_executed", 0) >= budget:
+            update["tool_calls"] += [ToolCallRecord(s["tool"], s["agent"], None, s.get("origin", "rules"),
+                                                    "limit_reached").as_dict() for s in [current, *plan]]
+            plan = []
+            break
+        record, result = execute_call(ctx, current["tool"], current["args"], origin=current.get("origin", "rules"))
+        ctx.extras["tool_calls_executed"] = ctx.extras.get("tool_calls_executed", 0) + 1
+        update["tool_calls"].append(record.as_dict())
+        merge_result(update, result)
+        plan = _follow_ups(result, agent) + plan
     update["plan"] = plan
     return update
 
 
-def merge_output(update: dict[str, Any], out: StepOutput) -> None:
-    for key in ("facts", "sources", "notices", "recommendations", "actions"):
-        update[key] += getattr(out, key)
-    if out.options is not None:
-        update["options"] = out.options
-    if out.rag_answer:
-        update["rag_answer"] = out.rag_answer
-    if out.model:
-        update["model"] = out.model
-    if out.missing_fields is not None:
-        update["missing_fields"] = out.missing_fields
-    if out.next_question:
-        update["next_question"] = out.next_question
+def agent_node(agent: str) -> AgentNode:
+    def node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        return execute_steps(agent, state, config)
+
+    node.__name__ = f"{agent}_agent"
+    return node

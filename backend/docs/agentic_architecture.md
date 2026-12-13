@@ -36,12 +36,15 @@ SA-62 et SA-63 s'appuient sur la même structure : les outils y deviennent des n
 | Composant | Fichier | Responsabilité |
 |---|---|---|
 | **Supervisor** | `supervisor.py` | **Nœud `understand`** : détecte la langue (FR, tunisien, Arabizi), lit les informations de profil du message, identifie les formations citées (seulement celles **visibles** par l'utilisateur) et classe l'intention (`intents.py`, règles d'abord puis LLM en repli). Il en déduit un **plan** d'étapes. **Nœud `supervisor`** : après chaque agent, choisit l'agent de l'étape suivante, ou la réponse, ou l'erreur. |
-| **Agent Information (RAG + catalogue)** | `nodes/information.py` | Détails, frais, conditions et comparaison via `services.formations` (mêmes règles de visibilité que l'API). Recherche dans les documents officiels **publiés et publics** (`retrieve`, audience publique), réponse avec sources, « information non trouvée » explicite sinon. |
-| **Agent Profil** | `nodes/profile.py` | Met à jour le profil de **sa** conversation (`conversations.memory`). Pour un candidat authentifié, le complète avec **son** `candidate_profile`. Liste les informations manquantes et propose la question suivante. |
-| **Agent Orientation** | `nodes/orientation.py`, `orientation.py` | Score de 0 à 100 explicable : niveau, section du bac, moyenne minimale, intérêts comparés au contenu et aux débouchés. Il porte uniquement sur les formations **publiées**. Les suggestions sont enregistrées dans `recommendations` avec `review_status = pending` (revue humaine). |
-| **Agent Action / Admission** | `nodes/action.py` | Prépare la préinscription ou le rendez-vous (formation publiée, campagne ouverte) **sans rien exécuter**. Le QCM est déclaré « non disponible » : aucun générateur n'existe. |
+| **Agent Information (RAG + catalogue)** | `tools/information.py` | Détails, frais, conditions et comparaison via `services.formations` (mêmes règles de visibilité que l'API). Recherche dans les documents officiels **publiés et publics** (`retrieve`, audience publique), réponse avec sources, « information non trouvée » explicite sinon. |
+| **Agent Profil** | `tools/profile.py` | Met à jour le profil de **sa** conversation (`conversations.memory`). Pour un candidat authentifié, le complète avec **son** `candidate_profile`. Liste les informations manquantes et propose la question suivante. |
+| **Agent Orientation** | `tools/orientation.py`, `orientation.py` | Score de 0 à 100 explicable : niveau, section du bac, moyenne minimale, intérêts comparés au contenu et aux débouchés. Il porte uniquement sur les formations **publiées**. Les suggestions sont enregistrées dans `recommendations` avec `review_status = pending` (revue humaine). |
+| **Agent Action / Admission** | `tools/process.py` | Prépare la préinscription ou le rendez-vous (formation publiée, campagne ouverte) **sans rien exécuter**. Le QCM est déclaré « non disponible » : aucun générateur n'existe. |
 | **Réponse / erreur** | `nodes/respond.py` | Compose la réponse : précision demandée, puis faits reformulés par le LLM (ou listés si le LLM est indisponible), puis réponse RAG, puis messages du backend, puis question suivante. Le nœud `error` donne une réponse générique sans détail technique. |
 | **Service** | `service.py` | Un tour complet. Les messages, la mémoire et les recommandations sont enregistrés dans **une seule transaction**. |
+
+Depuis SA-62, chaque agent est un nœud générique (`nodes.agent_node`) qui exécute **ses** outils : le registre
+`tools/registry.py` indique quel agent possède chaque outil (voir `docs/tool_calling.md`).
 
 Le découpage reste volontairement limité à quatre agents. Chacun correspond à une famille de capacités réelles du
 backend. Il n'y a pas d'agent « QCM » séparé ni d'agent « Comparaison » distinct de l'agent Information.

@@ -3,6 +3,7 @@
 Base PostgreSQL réelle (seed DEMO, transaction annulée) ; LLM et embeddings factices (aucun réseau).
 """
 
+import dataclasses
 import json
 
 import pytest
@@ -13,7 +14,7 @@ from app.agents import supervisor as supervisor_module
 from app.agents.graph import mermaid
 from app.agents.intents import Intent, classify, classify_llm, classify_rules
 from app.agents.messages import lang_key, text
-from app.agents.nodes import information
+from app.agents.tools.registry import REGISTRY
 from app.agents.orientation import level_rank, missing_fields, rank_programs
 from app.agents.programs import resolve_programs
 from app.agents.service import run_agent
@@ -244,10 +245,11 @@ def test_document_question_not_found_and_unavailable(db, conversation, llm):
 
 
 def test_unexpected_error_goes_to_error_node(db, conversation, llm, monkeypatch):
-    def boom(ctx, formation_id):
+    def boom(ctx, args):
         raise RuntimeError("secret interne : mot de passe")
 
-    monkeypatch.setitem(information.HANDLERS, "get_tuition_fees", boom)
+    broken = dataclasses.replace(REGISTRY.get("get_tuition_fees"), handler=boom)
+    monkeypatch.setitem(REGISTRY._tools, "get_tuition_fees", broken)
     result = turn(db, conversation, "9adech el licence info ?", llm=llm)
     assert result.state["answer_source"] == "error" and "information:error" in result.state["trace"]
     assert "secret" not in result.reply.content and result.reply.content == text("error", "arabizi")

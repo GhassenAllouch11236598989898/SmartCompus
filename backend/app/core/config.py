@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     # quand les règles ne suffisent pas.
     agent_max_steps: int = Field(default=12, ge=4, le=50)
     agent_intent_llm_fallback: bool = True
+    # --- Appel d'outils (SA-62, docs/tool_calling.md) : nombre maximal d'appels d'outils par tour ; sélection des
+    # outils par le LLM (JSON validé) quand l'intention n'a pas été reconnue par les règles.
+    agent_max_tool_calls: int = Field(default=8, ge=1, le=20)
+    agent_llm_tool_selection: bool = True
 
     @property
     def cors_origin_list(self) -> list[str]:

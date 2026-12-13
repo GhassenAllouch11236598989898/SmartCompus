@@ -11,7 +11,7 @@ Les listes produites par plusieurs agents (faits, sources, appels d'outils...) s
 
 import operator
 from dataclasses import dataclass, field
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 
 from langchain_core.runnables import RunnableConfig
 from sqlalchemy.orm import Session
@@ -34,9 +34,10 @@ class AgentContext:
 
 
 class PlanStep(TypedDict):
-    tool: str                 # nom de l'opération (outil SA-62)
+    tool: str                 # nom de l'outil (liste blanche du registre, SA-62)
     agent: str                # agent spécialisé qui l'exécute
     args: dict[str, Any]
+    origin: NotRequired[str]  # "rules" | "llm" | "follow_up"
 
 
 class AgentState(TypedDict, total=False):
