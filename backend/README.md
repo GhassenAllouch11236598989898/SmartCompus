@@ -186,6 +186,8 @@ backend/
 - [docs/equivalence_requests.md](docs/equivalence_requests.md) : dossier de demande d'équivalence, pièces et matières (SA-70)
 - [docs/equivalence_matching.md](docs/equivalence_matching.md) : correspondance des matières et taux indicatif (SA-71)
 - [docs/equivalence_reports.md](docs/equivalence_reports.md) : rapport d'équivalence et décision humaine (SA-72)
+- [docs/preinscriptions_rendez_vous.md](docs/preinscriptions_rendez_vous.md) : préinscription, rendez-vous et accompagnement par l'agent (SA-73 à SA-76)
+- [docs/entretien_intelligent.md](docs/entretien_intelligent.md) : banque de questions, entretien interactif et rapport de compétences (SA-77 à SA-80)
 - [SEED_DATA_NOTES.md](SEED_DATA_NOTES.md) : **données fictives à remplacer**
 - [docs/backlog_suggestions.md](docs/backlog_suggestions.md) : idées hors sprint
 
