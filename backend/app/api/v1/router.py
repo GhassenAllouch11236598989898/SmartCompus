@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
     agent,
+    appointments,
     auth,
     chat,
     documents,
@@ -11,7 +12,9 @@ from app.api.v1.endpoints import (
     equivalences,
     formations,
     health,
+    interviews,
     memory,
+    preinscriptions,
     rag,
     sessions,
     synchronisation,
@@ -32,3 +35,13 @@ router.include_router(equivalences.router, prefix="/dossiers/me/equivalences",
                       tags=["Demandes d'équivalence (candidat)"])
 router.include_router(equivalence_reviews.router, prefix="/equivalences/rapports",
                       tags=["Rapports d'équivalence (responsable)"])
+router.include_router(preinscriptions.router, prefix="/dossiers/me/preinscriptions",
+                      tags=["Préinscriptions (candidat)"])
+router.include_router(preinscriptions.review_router, prefix="/preinscriptions",
+                      tags=["Préinscriptions (responsable)"])
+router.include_router(appointments.router, prefix="/dossiers/me/rendez-vous", tags=["Rendez-vous (candidat)"])
+router.include_router(appointments.staff_router, prefix="/rendez-vous", tags=["Rendez-vous (personnel)"])
+router.include_router(interviews.bank_router, prefix="/entretiens/banque", tags=["Entretien : banque de questions"])
+router.include_router(interviews.router, prefix="/dossiers/me/entretiens", tags=["Entretien intelligent (candidat)"])
+router.include_router(interviews.reports_router, prefix="/entretiens/rapports",
+                      tags=["Entretien : rapports de compétences"])
