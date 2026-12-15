@@ -191,6 +191,22 @@ class AppointmentStatus(str, enum.Enum):
     no_show = "no_show"
 
 
+class AppointmentPurpose(str, enum.Enum):
+    """SA-75 — motif d'un rendez-vous."""
+
+    orientation = "orientation"  # rendez-vous d'orientation / d'information
+    interview = "interview"      # entretien d'admission
+
+
+class AppointmentSlotStatus(str, enum.Enum):
+    open = "open"
+    closed = "closed"
+
+
+# SA-75 — rendez-vous actifs (occupent un créneau).
+APPOINTMENT_ACTIVE_STATUSES = ("scheduled", "confirmed")
+
+
 class InterviewOpinion(str, enum.Enum):
     favorable = "favorable"
     reserved = "reserved"
@@ -420,10 +436,26 @@ class Dossier(IdMixin, TimestampMixin, DemoMixin, Base):
 
 
 class Preinscription(IdMixin, TimestampMixin, DemoMixin, Base):
+    """Préinscription à une formation (SA-74 : service candidat, contrôle d'éligibilité, examen humain).
+
+    Transitions (trigger ``guard_preinscription_transition``, migration 0011) : ``draft -> submitted | cancelled``,
+    ``submitted -> under_review | validated | rejected | cancelled``, ``under_review -> validated | rejected``.
+    """
+
     __tablename__ = "preinscriptions"
     __table_args__ = (
         UniqueConstraint("dossier_id", "program_id"),
-        CheckConstraint("status = 'draft' OR submitted_at IS NOT NULL", name="submitted_has_date"),
+        CheckConstraint("status IN ('draft', 'cancelled') OR submitted_at IS NOT NULL", name="submitted_has_date"),
+        CheckConstraint("motivation IS NULL OR length(motivation) <= 2000", name="motivation_length"),
+        CheckConstraint("eligibility IS NULL OR jsonb_typeof(eligibility) = 'object'", name="eligibility_object"),
+        CheckConstraint(
+            "status NOT IN ('validated', 'rejected') OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)",
+            name="decision_reviewed",
+        ),
+        CheckConstraint("status <> 'rejected' OR length(btrim(coalesce(review_comment, ''))) >= 10",
+                        name="rejection_has_comment"),
+        CheckConstraint("(status = 'cancelled') = (cancelled_at IS NOT NULL AND cancellation_reason IS NOT NULL)",
+                        name="cancel_complete"),
         Index("ix_preinscriptions_status", "status"),
     )
 
@@ -434,6 +466,21 @@ class Preinscription(IdMixin, TimestampMixin, DemoMixin, Base):
     )
     choice_rank: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="1")
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # SA-74
+    motivation: Mapped[str | None] = mapped_column(Text)
+    eligibility: Mapped[dict | None] = mapped_column(JSONB)  # contrôles figés à la soumission (indicatifs)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_comment: Mapped[str | None] = mapped_column(Text)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancellation_reason: Mapped[str | None] = mapped_column(Text)
+
+    dossier: Mapped[Dossier] = relationship()
+    program = relationship("Program")
+
+
+# SA-74 — statuts d'une préinscription encore « en cours » (comptent dans le nombre maximal de vœux).
+PREINSCRIPTION_ACTIVE_STATUSES = ("draft", "submitted", "under_review", "validated")
 
 
 class EquivalenceRequest(IdMixin, TimestampMixin, DemoMixin, Base):
@@ -767,6 +814,9 @@ class Appointment(IdMixin, TimestampMixin, DemoMixin, Base):
         CheckConstraint("mode <> 'online' OR meeting_url IS NOT NULL", name="online_has_url"),
         CheckConstraint("status <> 'cancelled' OR cancellation_reason IS NOT NULL", name="cancel_has_reason"),
         Index("ix_appointments_organizer_scheduled", "organizer_id", "scheduled_at"),
+        CheckConstraint("reschedule_count >= 0", name="reschedule_count_positive"),
+        Index("uq_appointments_one_active_per_slot", "slot_id", unique=True,
+              postgresql_where=text("slot_id IS NOT NULL AND status IN ('scheduled', 'confirmed')")),
     )
 
     dossier_id: Mapped[int] = mapped_column(ForeignKey("dossiers.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -780,6 +830,52 @@ class Appointment(IdMixin, TimestampMixin, DemoMixin, Base):
         pg_enum(AppointmentStatus, "appointment_status"), nullable=False, server_default="scheduled"
     )
     cancellation_reason: Mapped[str | None] = mapped_column(Text)
+    # SA-75
+    slot_id: Mapped[int | None] = mapped_column(ForeignKey("appointment_slots.id", ondelete="RESTRICT"), index=True)
+    purpose: Mapped[AppointmentPurpose] = mapped_column(
+        pg_enum(AppointmentPurpose, "appointment_purpose"), nullable=False, server_default="orientation"
+    )
+    program_id: Mapped[int | None] = mapped_column(ForeignKey("programs.id", ondelete="RESTRICT"))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    rescheduled_from_id: Mapped[int | None] = mapped_column(ForeignKey("appointments.id", ondelete="RESTRICT"))
+    reschedule_count: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+
+    dossier: Mapped[Dossier] = relationship()
+    program = relationship("Program")
+    slot: Mapped["AppointmentSlot | None"] = relationship(foreign_keys=[slot_id])
+
+
+class AppointmentSlot(IdMixin, TimestampMixin, Base):
+    """SA-75 — créneau de rendez-vous publié par un responsable humain (réservable par un candidat)."""
+
+    __tablename__ = "appointment_slots"
+    __table_args__ = (
+        UniqueConstraint("organizer_id", "starts_at"),
+        CheckConstraint("duration_minutes BETWEEN 5 AND 240", name="duration_range"),
+        CheckConstraint("mode <> 'online' OR meeting_url IS NOT NULL", name="online_has_url"),
+        CheckConstraint("mode <> 'on_site' OR location IS NOT NULL", name="on_site_has_location"),
+        Index("ix_appointment_slots_institution_starts_at", "institution_id", "starts_at"),
+    )
+
+    institution_id: Mapped[int] = mapped_column(ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False)
+    organizer_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    purpose: Mapped[AppointmentPurpose] = mapped_column(pg_enum(AppointmentPurpose, "appointment_purpose"),
+                                                        nullable=False)
+    program_id: Mapped[int | None] = mapped_column(ForeignKey("programs.id", ondelete="RESTRICT"), index=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    duration_minutes: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="30")
+    mode: Mapped[AppointmentMode] = mapped_column(pg_enum(AppointmentMode, "appointment_mode"), nullable=False)
+    location: Mapped[str | None] = mapped_column(String(255))
+    meeting_url: Mapped[str | None] = mapped_column(String(1024))
+    status: Mapped[AppointmentSlotStatus] = mapped_column(
+        pg_enum(AppointmentSlotStatus, "appointment_slot_status"), nullable=False, server_default="open"
+    )
+
+    institution = relationship("Institution")
+    program = relationship("Program")
+    organizer = relationship("User")
 
 
 class InterviewResult(IdMixin, TimestampMixin, DemoMixin, Base):

@@ -9,6 +9,7 @@ from app.models.agent import (
 )
 from app.models.applications import (
     Appointment,
+    AppointmentSlot,
     AuditLog,
     Candidate,
     CandidateProfile,
@@ -49,5 +50,12 @@ from app.models.catalog import (
 )
 from app.models.documents import EMBEDDING_DIM, DocumentChange, DocumentChunk, SyncJob, SyncLog
 from app.models.identity import Role, User, UserRole
+from app.models.interviews import (
+    CompetencyReport,
+    InterviewAnswer,
+    InterviewCompetency,
+    InterviewQuestion,
+    InterviewSession,
+)
 
 __all__ = [name for name in dir() if not name.startswith("_")]

@@ -128,6 +128,20 @@ class Settings(BaseSettings):
     equivalence_llm_review: bool = True
     equivalence_llm_max_reviews: int = Field(default=5, ge=0, le=50)
 
+    # --- Préinscription (SA-74, docs/preinscriptions_rendez_vous.md) : nombre maximal de vœux en cours par dossier.
+    preinscription_max_choices: int = Field(default=3, ge=1, le=10)
+    # --- Rendez-vous (SA-75) : délai minimal avant un créneau pour réserver / reporter / annuler (heures) ; rappel
+    # in-app programmé avant le rendez-vous (heures) ; nombre maximal de reports par rendez-vous.
+    appointment_min_lead_hours: int = Field(default=24, ge=0, le=720)
+    appointment_reminder_hours: int = Field(default=24, ge=1, le=720)
+    appointment_max_reschedules: int = Field(default=2, ge=0, le=10)
+    # SA-79 / SA-80 — entretien intelligent
+    interview_questions_per_session: int = Field(default=6, ge=3, le=20)
+    interview_duration_minutes: int = Field(default=45, ge=10, le=240)
+    interview_max_followups: int = Field(default=2, ge=0, le=10)
+    interview_max_attempts: int = Field(default=2, ge=1, le=10)
+    interview_llm_evaluation: bool = True  # False = évaluation par règles uniquement (reproductible, hors ligne)
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
