@@ -92,11 +92,20 @@ TEXTS: dict[str, dict[str, str]] = {
         _TN: "ما لقيتش المعلومة هذي في المصادر الرسمية.",
     },
     "quiz_unavailable": {
-        _FR: "La génération de QCM par l'assistant n'est pas encore disponible : le QCM de positionnement est "
-             "proposé par l'établissement après la préinscription.",
-        _AZ: "El QCM mta3 l'assistant mazel mich disponible : l'établissement yeb3athlek el QCM ba3d el "
-             "préinscription.",
-        _TN: "توليد الـ QCM مازال موش متوفر : المؤسسة تبعثلك الـ QCM بعد التسجيل الأولي.",
+        _FR: "L'entretien en ligne (questions et rapport de compétences) est accessible après la soumission d'une "
+             "préinscription : soumettez d'abord votre préinscription.",
+        _AZ: "L'entretien en ligne (questions w rapport de compétences) ywalli disponible ba3d ma tsoumetti "
+             "préinscription : soumetti el préinscription mte3ek el loul.",
+        _TN: "المقابلة على الخط (أسئلة وتقرير كفاءات) تولّي متوفرة بعد ما تبعث التسجيل الأولي : ابعث التسجيل "
+             "الأولي متاعك قبل.",
+    },
+    "interview_available": {
+        _FR: "Votre entretien en ligne est disponible pour : {programs}. Démarrez-le depuis votre espace candidat "
+             "(rubrique Entretien) ; votre rapport indicatif sera revu par un responsable.",
+        _AZ: "L'entretien en ligne mte3ek disponible l : {programs}. Abda mel espace candidat (rubrique "
+             "Entretien) ; el rapport yetrajja3 3lih responsable.",
+        _TN: "المقابلة على الخط متاعك متوفرة لـ : {programs}. ابداها من الفضاء متاعك (ركن المقابلة) ؛ التقرير "
+             "يراجعو مسؤول.",
     },
     "campaign_closed": {
         _FR: "Aucune campagne d'admission n'est ouverte actuellement pour cet établissement : la demande ne peut "
@@ -120,6 +129,36 @@ TEXTS: dict[str, dict[str, str]] = {
              "compte mte3ek, ba3d responsable y9olek 3al date.",
         _TN: "حضرتلك طلب موعد ({target}، طلب عدد {ref}). مازال موش مثبت : أكدو من الحساب متاعك، ومن بعد مسؤول "
              "يعطيك التاريخ.",
+    },
+    "action_pending_appointment_slot": {  # SA-76 : demande portant sur un créneau précis
+        _FR: "J'ai préparé une demande de rendez-vous sur le créneau n° {slot} ({target}, demande n° {ref}). Le "
+             "créneau n'est PAS encore réservé : confirmez la demande depuis votre compte candidat, un responsable "
+             "la validera. Vous pouvez aussi réserver directement ce créneau dans votre espace « Rendez-vous ».",
+        _AZ: "7adhertlek demande de rendez-vous 3al créneau n° {slot} ({target}, demande n° {ref}). Mazel mich "
+             "réservé : confirmiha men compte mte3ek, ba3d responsable yvalidiha. Tnajem zeda t7ajzou directement "
+             "men espace « Rendez-vous ».",
+        _TN: "حضرتلك طلب موعد في الموعد عدد {slot} ({target}، طلب عدد {ref}). مازال موش محجوز : أكدو من الحساب "
+             "متاعك ومسؤول يصادق عليه. تنجم زادة تحجزو مباشرة من فضاء « المواعيد ».",
+    },
+    "slot_unavailable": {
+        _FR: "Ce créneau n'est plus disponible (déjà réservé, fermé ou trop proche). Je peux vous proposer d'autres "
+             "créneaux.",
+        _AZ: "El créneau hedha mabda mich disponible. Najem n9ter7lek créneaux okhrin.",
+        _TN: "الموعد هذا ما عادش متوفر. نجم نقترحلك مواعيد أخرين.",
+    },
+    "no_slots": {
+        _FR: "Aucun créneau n'est disponible pour le moment : l'établissement en publie régulièrement, ou je peux "
+             "préparer une demande de rendez-vous qu'un responsable planifiera.",
+        _AZ: "Ma famma 7atta créneau disponible tawa : l'établissement ynazzel créneaux jdod, walla n7adherlek "
+             "demande de rendez-vous w responsable y9arrar el date.",
+        _TN: "ما فما حتى موعد متوفر توا : المؤسسة تنزل مواعيد جدد، ولا نحضرلك طلب موعد ومسؤول يحدد التاريخ.",
+    },
+    "login_required_status": {
+        _FR: "Pour consulter votre dossier (préinscriptions, éligibilité, rendez-vous), connectez-vous à votre "
+             "compte candidat.",
+        _AZ: "Bech tchouf dossier mte3ek (préinscriptions, éligibilité, rendez-vous), odkhel lel compte candidat "
+             "mte3ek.",
+        _TN: "باش تشوف الملف متاعك (التسجيلات، الأهلية، المواعيد)، أدخل للحساب متاعك كمترشح.",
     },
     "action_forbidden": {
         _FR: "Cette démarche ne peut être préparée que par le candidat lui-même (compte candidat ou visiteur).",

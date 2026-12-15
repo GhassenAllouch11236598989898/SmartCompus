@@ -221,10 +221,10 @@ def test_ambiguous_request_asks_for_clarification(db, conversation, llm):
     assert "IIT-LIC-INFO" in state["answer"] and "IIT-ING-GC" not in state["answer"]
 
 
-def test_quiz_is_explicitly_unavailable(db, conversation, llm):
+def test_quiz_redirects_visitor_to_login(db, conversation, llm):
     state = turn(db, conversation, "Je veux passer le QCM", llm=llm).state
-    assert state["tool_calls"][0]["status"] == "unavailable"
-    assert text("quiz_unavailable", "fr") in state["answer"]
+    assert state["tool_calls"][0]["status"] == "refused"
+    assert text("login_required_status", "fr") in state["answer"]
 
 
 def test_greeting_and_out_of_scope_need_no_llm(db, conversation, llm):

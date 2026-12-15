@@ -130,7 +130,7 @@ def test_scenario_7_unavailable_tools(api, session, embedder, llm):
     assert called(body) == [("search_official_documents", "unavailable")]
     assert "momentanément indisponible" in body["reply"]["content"]
     body = ask(api, session, "Je veux passer le QCM")
-    assert called(body) == [("generate_candidate_quiz", "unavailable")]
+    assert called(body) == [("generate_candidate_quiz", "refused")]  # visiteur : se connecter (SA-79)
     llm.fail = True  # LLM en panne : réponse construite par le backend à partir des faits vérifiés
     body = ask(api, session, "9adech el licence info ?")
     assert body["answer_source"] == "template" and "TND" in body["reply"]["content"]
@@ -146,5 +146,5 @@ def test_list_tools(api):
     r = api.get("/api/v1/agent/outils")
     assert r.status_code == 200
     tools = {t["name"]: t for t in r.json()}
-    assert len(tools) == 16 and tools["prepare_preinscription"]["kind"] == "write"
+    assert len(tools) == 19 and tools["prepare_preinscription"]["kind"] == "write"
     assert tools["get_tuition_fees"]["parameters"]["required"] == ["formation_id"]
