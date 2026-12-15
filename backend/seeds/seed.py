@@ -24,6 +24,7 @@ from app.models import (
     AdmissionCampaign,
     AdmissionCondition,
     Appointment,
+    AppointmentSlot,
     AuditLog,
     Candidate,
     CandidateProfile,
@@ -36,6 +37,8 @@ from app.models import (
     EquivalenceDocument,
     EquivalenceRequest,
     Institution,
+    InterviewCompetency,
+    InterviewQuestion,
     InterviewResult,
     Message,
     Notification,
@@ -448,7 +451,8 @@ def seed_candidates(s: Session, cat: dict[str, Any], users: dict[str, User]) -> 
                                              "Résumé FICTIF généré par l'agent IA (indicatif).",
                 ai_summary_updated_at=dt(2026, 11, 10), is_demo=True)
     upsert(s, Preinscription, {"dossier_id": d1.id, "program_id": p["prepa"].id},
-           status="validated", choice_rank=1, submitted_at=dt(2026, 10, 3), is_demo=True)
+           status="validated", choice_rank=1, submitted_at=dt(2026, 10, 3), reviewed_by=resp_iit.id,
+           reviewed_at=dt(2026, 10, 4), is_demo=True)
     upsert(s, Recommendation, {"candidate_id": cands["c1"].id, "program_id": p["prepa"].id},
            conversation_id=None, rank=1, compatibility_score=Decimal("88.50"),
            justification="Bac maths avec bonne moyenne et intérêt pour l'IA : la prépa intégrée mène au cycle ingénieur GI.",
@@ -476,7 +480,7 @@ def seed_candidates(s: Session, cat: dict[str, Any], users: dict[str, User]) -> 
                answered_at=dt(2026, 10, 10, 14, 5 * pos), is_demo=True)
     a1 = upsert(s, Appointment, {"dossier_id": d1.id, "scheduled_at": dt(2026, 10, 20, 10)},
                 organizer_id=resp_ent.id, duration_minutes=30, mode="on_site", location="IIT — salle DEMO",
-                status="completed", is_demo=True)
+                status="completed", purpose="interview", program_id=p["prepa"].id, is_demo=True)
     upsert(s, InterviewResult, {"appointment_id": a1.id}, interviewer_id=resp_ent.id,
            observations="Candidat motivé, projet clair. (FICTIF)", score=Decimal("16.00"), opinion="favorable",
            recorded_at=dt(2026, 10, 20, 10, 40), is_demo=True)
@@ -499,7 +503,25 @@ def seed_candidates(s: Session, cat: dict[str, Any], users: dict[str, User]) -> 
            review_status="pending", reviewed_by=None, reviewed_at=None, review_comment=None, is_demo=True)
     upsert(s, Appointment, {"dossier_id": d2.id, "scheduled_at": dt(2027, 1, 15, 11)},
            organizer_id=resp_ent.id, duration_minutes=30, mode="online",
-           meeting_url="https://meet.demo.smartcampus.invalid/rdv-demo", status="scheduled", is_demo=True)
+           meeting_url="https://meet.demo.smartcampus.invalid/rdv-demo", status="scheduled", purpose="interview",
+           program_id=p["lic"].id, is_demo=True)
+
+    # --- SA-75 : créneaux DEMO publiés par les responsables (réservables par les candidats)
+    resp_isb = users["resp_isb"]
+    for organizer, inst, purpose, program, when, mode in [
+        (resp_ent, cat["iit"], "interview", None, dt(2027, 1, 11, 9), "on_site"),
+        (resp_ent, cat["iit"], "interview", None, dt(2027, 1, 11, 10), "on_site"),
+        (resp_ent, cat["iit"], "interview", p["ing"], dt(2027, 1, 12, 14), "online"),
+        (resp_iit, cat["iit"], "orientation", None, dt(2027, 1, 8, 10), "on_site"),
+        (resp_iit, cat["iit"], "orientation", None, dt(2027, 1, 8, 11), "phone"),
+        (resp_isb, cat["isb"], "orientation", None, dt(2027, 1, 9, 10), "on_site"),
+    ]:
+        upsert(s, AppointmentSlot, {"organizer_id": organizer.id, "starts_at": when},
+               institution_id=inst.id, purpose=purpose, program_id=program.id if program else None,
+               duration_minutes=30, mode=mode,
+               location=f"{inst.code} — bureau des admissions (DEMO)" if mode == "on_site" else None,
+               meeting_url="https://meet.demo.smartcampus.invalid/entretien" if mode == "online" else None,
+               status="open")
 
     # --- c3 : demande d'équivalence (réorientation L2 -> cycle ingénieur)
     d3 = upsert(s, Dossier, {"candidate_id": cands["c3"].id, "campaign_id": camp["iit"].id},
@@ -594,11 +616,98 @@ def seed_documents(s: Session, cat: dict[str, Any], users: dict[str, User]) -> N
         s.flush()
 
 
+# --------------------------------------------------------------------------- SA-78 banque d'entretien (DEMO)
+COMPETENCIES = [
+    ("motivation", "Motivation et projet professionnel", None,
+     "Cohérence du projet, connaissance de la formation et des débouchés."),
+    ("communication", "Communication et argumentation", None, "Clarté, structure et argumentation des réponses."),
+    ("raisonnement", "Raisonnement logique et scientifique", "iit",
+     "Démarche de résolution, rigueur, bases mathématiques."),
+    ("informatique", "Culture informatique", "iit", "Notions de base en algorithmique et en programmation."),
+    ("gestion", "Culture économique et de gestion", "isb", "Notions d'entreprise, de marché et de gestion."),
+]
+
+# (compétence, formation ou None, type, énoncé, éléments attendus, mots-clés, difficulté, choix, bonne réponse)
+QUESTIONS = [
+    ("motivation", None, "open",
+     "Pourquoi avez-vous choisi cette formation et comment s'inscrit-elle dans votre projet professionnel ?",
+     ["Lien explicite entre la formation et un métier ou un secteur visé",
+      "Connaissance du contenu ou de l'organisation de la formation",
+      "Motivation personnelle illustrée par une expérience ou un exemple"],
+     ["projet", "metier", "formation", "experience", "exemple"], 1, None, None),
+    ("motivation", None, "open",
+     "Où vous voyez-vous dans cinq ans et quelles étapes comptez-vous suivre pour y parvenir ?",
+     ["Objectif professionnel précis à moyen terme", "Étapes concrètes : études, stages, compétences à acquérir",
+      "Prise en compte des difficultés possibles et des solutions"],
+     ["objectif", "stage", "competences", "etapes"], 2, None, None),
+    ("communication", None, "open",
+     "Décrivez un travail d'équipe auquel vous avez participé : quel était votre rôle et qu'en avez-vous retiré ?",
+     ["Contexte et objectif du travail d'équipe", "Rôle personnel et actions concrètes",
+      "Enseignement tiré de l'expérience (réussite ou difficulté)"],
+     ["equipe", "role", "objectif", "appris", "communication"], 1, None, None),
+    ("communication", None, "open",
+     "Comment expliqueriez-vous à un camarade une notion que vous maîtrisez bien et qu'il ne comprend pas ?",
+     ["Adaptation au niveau de l'interlocuteur", "Utilisation d'exemples ou d'analogies",
+      "Vérification de la compréhension"],
+     ["exemple", "simple", "etapes", "verifier"], 2, None, None),
+    ("raisonnement", None, "mcq",
+     "Une suite vérifie u(0) = 2 et u(n+1) = 3 u(n). Que vaut u(3) ?",
+     [], [], 1, ["18", "54", "27", "162"], 1),
+    ("raisonnement", None, "open",
+     "Comment vérifieriez-vous qu'un résultat obtenu à la fin d'un long calcul est plausible ?",
+     ["Contrôle de l'ordre de grandeur ou des unités", "Vérification sur un cas particulier simple",
+      "Méthode alternative ou relecture des étapes"],
+     ["ordre de grandeur", "unites", "cas particulier", "verifier"], 2, None, None),
+    ("informatique", None, "mcq",
+     "Quelle structure de données suit le principe « premier entré, premier sorti » ?",
+     [], [], 1, ["Une pile", "Une file", "Un arbre binaire", "Une table de hachage"], 1),
+    ("informatique", "ing", "open",
+     "Expliquez ce qu'est un algorithme de tri et citez un exemple en décrivant son principe.",
+     ["Définition : ordonner les éléments d'une collection selon un critère",
+      "Exemple d'algorithme nommé (tri par sélection, insertion, fusion, rapide...)",
+      "Principe de fonctionnement de l'algorithme cité", "Notion de coût ou de complexité"],
+     ["tri", "ordre", "comparaison", "complexite", "insertion", "fusion", "rapide"], 3, None, None),
+    ("informatique", "lic", "open",
+     "Qu'est-ce qu'une variable dans un programme et pourquoi lui donne-t-on un type ?",
+     ["Une variable nomme un emplacement mémoire contenant une valeur",
+      "Le type précise la nature des valeurs et les opérations permises",
+      "Exemple de types : entier, réel, chaîne de caractères, booléen"],
+     ["memoire", "valeur", "type", "entier", "chaine"], 2, None, None),
+    ("gestion", None, "open",
+     "Selon vous, quels sont les principaux facteurs de réussite d'une petite entreprise ?",
+     ["Connaissance du marché et des clients", "Gestion financière : coûts, prix, trésorerie",
+      "Organisation, équipe et capacité d'adaptation"],
+     ["marche", "clients", "couts", "tresorerie", "equipe"], 2, None, None),
+    ("gestion", None, "mcq",
+     "Le chiffre d'affaires d'une entreprise correspond :",
+     [], [], 1, ["Au bénéfice net", "Au total des ventes sur une période", "Au capital social", "À la trésorerie"], 1),
+]
+
+
+def seed_interview_bank(s: Session, cat: dict[str, Any], users: dict[str, User]) -> None:
+    author = users["resp_entretien"]
+    comps = {}
+    for code, name, inst, description in COMPETENCIES:
+        comps[code] = upsert(s, InterviewCompetency, {"code": code}, name=name, description=description,
+                             institution_id=cat[inst].id if inst else None, is_active=True, is_demo=True)
+    for comp, prog, qtype, prompt, points, keywords, difficulty, choices, correct in QUESTIONS:
+        upsert(s, InterviewQuestion, {"prompt": prompt}, competency_id=comps[comp].id,
+               program_id=cat["programs"][prog].id if prog else None, question_type=qtype,
+               choices=choices, correct_choice_index=correct, difficulty=difficulty, expected_points=points,
+               keywords=keywords,
+               criteria=[] if qtype == "mcq" else [
+                   {"code": "pertinence", "label": "Pertinence", "weight": 0.4},
+                   {"code": "justesse", "label": "Justesse et précision", "weight": 0.35},
+                   {"code": "clarte", "label": "Clarté et structure", "weight": 0.25}],
+               status="active", created_by=author.id, updated_by=author.id, is_demo=True)
+
+
 def run_seed(session: Session) -> None:
     cat = seed_catalog(session)
     users = seed_users(session, cat)
     seed_candidates(session, cat, users)
     seed_documents(session, cat, users)
+    seed_interview_bank(session, cat, users)
 
 
 def main() -> None:
