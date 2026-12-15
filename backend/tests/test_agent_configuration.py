@@ -102,7 +102,7 @@ def test_default_configuration_keeps_current_behaviour(db):
 # ------------------------------------------------------------------ consultation
 def test_staff_reads_the_configuration(api, auth):
     body = api.get(BASE, headers=auth("responsable.iit")).json()
-    assert len(body["tools"]) == len(REGISTRY.names) == 16 and len(body["sources"]) == len(SOURCES)
+    assert len(body["tools"]) == len(REGISTRY.names) == 19 and len(body["sources"]) == len(SOURCES)
     fees = next(t for t in body["tools"] if t["id"] == "get_tuition_fees")
     assert fees == {"id": "get_tuition_fees", "name": "Frais de scolarité", "description": fees["description"],
                     "category": "information", "category_label": "Information", "kind": "read",
@@ -171,7 +171,7 @@ def test_only_predefined_and_configurable_items(api, auth, db):
     assert api.patch(f"{BASE}/sources/memoire_conversation", json={"enabled": False},
                      headers=manager).status_code == 409
     assert not db.scalars(select(AgentCapabilitySetting)).all()  # aucun outil ajouté, rien enregistré
-    assert len(api.get("/api/v1/agent/outils").json()) == 16  # liste blanche inchangée
+    assert len(api.get("/api/v1/agent/outils").json()) == len(REGISTRY.names)  # liste blanche inchangée
 
 
 def test_configuration_persists_across_restart(db, auth):

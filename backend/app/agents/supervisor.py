@@ -54,6 +54,7 @@ _FEES = re.compile(_W + r"(?:frais|prix|cout\w*|tarifs?|combien|9adech|9adeh|qad
 _CONDITIONS = re.compile(_W + r"(?:conditions?|admission|admis|moyenne|prerequis|chourout|nod5ol|nodkhol|"
                          r"accept\w*|شروط|ندخل|نتقبل)" + _E)
 _INSTITUTIONS = re.compile(_W + r"(iit|isb)" + _E)
+_INTERVIEW = re.compile(_W + r"(?:entretien|interview|مقابله)" + _E)
 
 
 def step(tool: str, **args: Any) -> PlanStep:
@@ -90,7 +91,8 @@ def _program_steps(message: str, program_ids: list[int]) -> list[PlanStep]:
 
 def build_plan(intent: Intent, secondary: tuple[Intent, ...] | list[Intent], *, message: str,
                program_ids: list[int], profile_updates: dict[str, Any], profile_replace: list[str] | None = None,
-               ready_to_recommend: bool = True) -> tuple[list[PlanStep], str | None]:
+               ready_to_recommend: bool = True, authenticated: bool = False
+               ) -> tuple[list[PlanStep], str | None]:
     """Plan d'étapes pour l'intention principale puis les intentions secondaires.
 
     Renvoie ``(étapes, précision_demandée)`` : ``"program"`` quand une formation précise est nécessaire mais
@@ -98,6 +100,9 @@ def build_plan(intent: Intent, secondary: tuple[Intent, ...] | list[Intent], *, 
 
     SA-66 : ``profile_replace`` = listes du profil remplacées (le candidat change d'avis) ; sans niveau d'études ni
     domaine connus (``ready_to_recommend`` faux), l'orientation pose d'abord la question manquante.
+
+    SA-76 : un candidat connecté voit son éligibilité avant la préparation d'une préinscription ; une demande de
+    rendez-vous présente d'abord les créneaux disponibles ; « où en est mon dossier ? » lit son suivi.
     """
     steps: list[PlanStep] = []
     clarification: str | None = None
@@ -148,14 +153,21 @@ def build_plan(intent: Intent, secondary: tuple[Intent, ...] | list[Intent], *, 
                 steps.append(step("recommend_formations", limit=3, include_fees=wants_fees))
         elif current == Intent.profile_update:
             steps.append(step("get_candidate_profile"))
+        elif current == Intent.application_status:
+            steps.append(step("get_application_status"))
         elif current == Intent.preinscription:
             if single is not None:
+                if authenticated:
+                    steps.append(step("check_preinscription_eligibility", formation_id=single))
                 steps.append(step("prepare_preinscription", formation_id=single))
             else:
                 steps.append(step("list_formations", institution=institution))
                 clarification = clarification or "program"
         elif current == Intent.appointment:
             if single is not None or institution:
+                purpose = "interview" if _INTERVIEW.search(text) else None
+                steps.append(step("list_appointment_slots", formation_id=single, institution=institution,
+                                  purpose=purpose))
                 steps.append(step("prepare_appointment", formation_id=single, institution=institution))
             else:
                 steps.append(step("list_formations", institution=None))
@@ -261,7 +273,8 @@ def understand(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     plan, clarification = build_plan(decision.intent, decision.secondary, message=message,
                                      program_ids=program_ids, profile_updates=updates, profile_replace=replace,
                                      ready_to_recommend=profile_ready({**known, **updates},
-                                                                      ctx.extras.get("skipped_fields") or ()))
+                                                                      ctx.extras.get("skipped_fields") or ()),
+                                     authenticated=ctx.user is not None)
     settings = get_settings()
     plan_source, rejected = "rules" if plan else "none", []
     flags = find_injections(message)

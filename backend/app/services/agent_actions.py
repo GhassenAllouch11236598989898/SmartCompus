@@ -7,7 +7,9 @@ Séparation des responsabilités :
 2. **Le candidat confirme** (``confirm``) : il faut un compte candidat authentifié ET la session de la conversation
    d'origine ; la conversation est alors rattachée à ce candidat (``attached_at``).
 3. **Un responsable humain valide ou rejette** (``review``) : responsable de l'établissement concerné (ou responsable
-   d'entretien pour un rendez-vous). La base l'impose aussi (trigger ``assert_human_responsable``).
+   d'entretien pour un rendez-vous). La base l'impose aussi (trigger ``assert_human_responsable``). SA-76 : un
+   rendez-vous proposé sur un créneau (``payload.slot_id``) est validé sans saisir de date : le créneau est réservé
+   s'il est encore libre, sinon l'action échoue (``failed``) avec un motif.
 4. **Le backend exécute** l'action validée (dossier + préinscription, ou rendez-vous) dans un point de sauvegarde et
    enregistre le résultat confirmé par la base (``executed`` + entité créée) ou l'échec (``failed`` + motif).
 
@@ -28,6 +30,7 @@ from app.models import (
     AdmissionCampaign,
     AgentActionRequest,
     Appointment,
+    AppointmentSlot,
     AuditLog,
     Candidate,
     Conversation,
@@ -39,8 +42,11 @@ from app.models import (
 )
 from app.models.agent import OPEN_STATUSES, AgentActionStatus, AgentActionType
 from app.models.applications import (
+    APPOINTMENT_ACTIVE_STATUSES,
     ActorType,
     AppointmentMode,
+    AppointmentPurpose,
+    AppointmentSlotStatus,
     AppointmentStatus,
     DossierStatus,
     PreinscriptionStatus,
@@ -240,7 +246,8 @@ def review(db: Session, action_id: int, *, reviewer: User, approve: bool, commen
                             f"(statut : {action.status.value}).")
     if not approve and not (comment or "").strip():
         raise UnprocessableError("Un motif est obligatoire pour rejeter une demande.")
-    if approve and action.action_type == AgentActionType.appointment and schedule is None:
+    if approve and action.action_type == AgentActionType.appointment and schedule is None \
+            and not (action.payload or {}).get("slot_id"):
         raise UnprocessableError("Date, durée et mode du rendez-vous sont obligatoires pour le valider.")
     if schedule is not None and schedule.scheduled_at <= _now():
         raise UnprocessableError("Le rendez-vous doit être fixé dans le futur.")
@@ -307,16 +314,38 @@ def _execute_preinscription(db: Session, action: AgentActionRequest) -> int:
     return pre.id
 
 
+def _execute_slot_appointment(db: Session, action: AgentActionRequest, dossier: Dossier) -> int:
+    """SA-76 : réservation du créneau choisi avec l'agent, s'il est toujours libre (index unique en base)."""
+    slot = db.scalars(select(AppointmentSlot).where(AppointmentSlot.id == action.payload["slot_id"])
+                      .with_for_update()).first()
+    if slot is None or slot.status != AppointmentSlotStatus.open or slot.starts_at <= _now() \
+            or slot.institution_id != action.institution_id:
+        raise ExecutionError("Le créneau choisi n'est plus disponible : fixez une autre date.")
+    if db.scalar(select(Appointment.id).where(Appointment.slot_id == slot.id,
+                                              Appointment.status.in_(APPOINTMENT_ACTIVE_STATUSES))):
+        raise ExecutionError("Le créneau choisi a déjà été réservé : fixez une autre date.")
+    appointment = Appointment(dossier_id=dossier.id, organizer_id=slot.organizer_id, scheduled_at=slot.starts_at,
+                              duration_minutes=slot.duration_minutes, mode=slot.mode, location=slot.location,
+                              meeting_url=slot.meeting_url, status=AppointmentStatus.scheduled, slot_id=slot.id,
+                              purpose=slot.purpose, program_id=action.program_id or slot.program_id)
+    db.add(appointment)
+    db.flush()
+    return appointment.id
+
+
 def _execute_appointment(db: Session, action: AgentActionRequest, reviewer: User,
                          schedule: AppointmentSchedule | None) -> int:
-    assert schedule is not None  # vérifié par review()
     dossier = _active_dossier(db, action.candidate_id, _campaign(db, action))
+    if schedule is None:  # vérifié par review() : la demande porte sur un créneau
+        return _execute_slot_appointment(db, action, dossier)
     if schedule.mode == AppointmentMode.online and not schedule.meeting_url:
         raise ExecutionError("Un lien de visioconférence est requis pour un rendez-vous en ligne.")
     appointment = Appointment(dossier_id=dossier.id, organizer_id=reviewer.id, scheduled_at=schedule.scheduled_at,
                               duration_minutes=schedule.duration_minutes, mode=schedule.mode,
                               location=schedule.location, meeting_url=schedule.meeting_url,
-                              status=AppointmentStatus.scheduled)
+                              status=AppointmentStatus.scheduled, program_id=action.program_id,
+                              purpose=AppointmentPurpose.interview if action.program_id else
+                              AppointmentPurpose.orientation)
     db.add(appointment)
     db.flush()
     return appointment.id

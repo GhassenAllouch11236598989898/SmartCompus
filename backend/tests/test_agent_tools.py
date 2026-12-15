@@ -31,6 +31,7 @@ EXPECTED_TOOLS = {
     "get_tuition_fees", "compare_formations", "extract_candidate_profile", "update_candidate_profile",
     "get_candidate_profile", "analyze_candidate_interests", "recommend_formations", "explain_recommendation",
     "prepare_preinscription", "prepare_appointment", "generate_candidate_quiz",
+    "check_preinscription_eligibility", "list_appointment_slots", "get_application_status",
 }
 
 

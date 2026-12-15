@@ -8,7 +8,7 @@ peut sélectionner que des opérations métier écrites et testées dans le back
 from collections.abc import Iterable
 from typing import Any
 
-from app.agents.tools import information, orientation, process, profile
+from app.agents.tools import admission, information, orientation, process, profile
 from app.agents.tools.base import AgentTool
 
 
@@ -48,4 +48,5 @@ class ToolRegistry:
         return [t.schema() for t in self._tools.values()]
 
 
-REGISTRY = ToolRegistry([*information.TOOLS, *profile.TOOLS, *orientation.TOOLS, *process.TOOLS])
+REGISTRY = ToolRegistry([*information.TOOLS, *profile.TOOLS, *orientation.TOOLS, *process.TOOLS,
+                         *admission.TOOLS])
