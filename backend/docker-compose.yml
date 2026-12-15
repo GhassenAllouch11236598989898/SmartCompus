@@ -57,6 +57,9 @@ services:
       # Documents officiels (SA-42) : fichiers importés, conservés dans le volume documents_data.
       DOCUMENTS_STORAGE_DIR: /app/storage/documents
       DOCUMENTS_MAX_UPLOAD_MB: ${DOCUMENTS_MAX_UPLOAD_MB:-20}
+      # Demandes d'équivalence (SA-70) : pièces PRIVÉES des candidats, volume séparé, jamais indexées dans le RAG.
+      EQUIVALENCE_STORAGE_DIR: /app/storage/equivalences
+      EQUIVALENCE_MAX_UPLOAD_MB: ${EQUIVALENCE_MAX_UPLOAD_MB:-10}
       # Embeddings (SA-45) : Ollama sur la machine hôte, comme le LLM (ollama pull bge-m3).
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-openai_compatible}
       EMBEDDING_BASE_URL: ${EMBEDDING_DOCKER_BASE_URL:-http://host.docker.internal:11434/v1}
@@ -65,6 +68,7 @@ services:
       RAG_CHUNK_OVERLAP_CHARS: ${RAG_CHUNK_OVERLAP_CHARS:-150}
     volumes:
       - documents_data:/app/storage/documents
+      - equivalence_data:/app/storage/equivalences
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -97,3 +101,4 @@ services:
 volumes:
   pgdata:
   documents_data:
+  equivalence_data:

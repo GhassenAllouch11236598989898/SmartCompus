@@ -27,7 +27,7 @@ from app.models.applications import MessageLanguage
 
 logger = logging.getLogger("smartcampus.agent")
 
-_ASK_NEXT = {Intent.orientation.value, Intent.profile_update.value}
+ASK_NEXT = {Intent.orientation.value, Intent.profile_update.value}
 
 
 def _language(state: AgentState) -> MessageLanguage:
@@ -67,7 +67,8 @@ def respond(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     if state.get("plan"):  # limite d'étapes atteinte avant la fin du plan
         notices.append(text("step_limit", language))
 
-    if not (facts or notices or rag_answer or state.get("clarification")):
+    options = state.get("options") or []
+    if not (facts or notices or rag_answer or state.get("clarification") or options):
         if intent == Intent.greeting.value:
             return {"answer": text("greeting", language), "answer_source": "template", "trace": ["respond"]}
         if intent == Intent.out_of_scope.value:
@@ -77,8 +78,9 @@ def respond(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     source = "template"
     if clarification := state.get("clarification"):
         key = "clarify_two_programs" if clarification == "two_programs" else "clarify_program"
-        options = state.get("options") or []
         parts.append("\n".join([text(key, language), *(f"- {o}" for o in options)]))
+    elif options:  # SA-65 : liste du catalogue demandée par le planificateur LLM (list_formations), sans précision
+        parts.append("\n".join([text("formations_list", language), *(f"- {o}" for o in options)]))
     if facts:
         composed = compose_with_llm(ctx, state["message"], facts, language)
         if composed is not None:
@@ -90,7 +92,7 @@ def respond(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         parts.append(rag_answer)
         source = "rag" if source == "template" else source
     parts += notices
-    if intent in _ASK_NEXT and (question := state.get("next_question")):
+    if intent in ASK_NEXT and (question := state.get("next_question")):
         parts.append(question)
     if not parts:
         parts.append(text("not_found", language))

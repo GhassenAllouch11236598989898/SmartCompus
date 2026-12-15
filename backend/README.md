@@ -183,6 +183,9 @@ backend/
 - [docs/agentic_architecture.md](docs/agentic_architecture.md) : architecture de l'agent LangGraph (SA-61)
 - [docs/tool_calling.md](docs/tool_calling.md) : outils de l'agent et appels dynamiques (SA-62)
 - [docs/agent_security.md](docs/agent_security.md) : validation humaine des actions, injections, journalisation (SA-63)
+- [docs/equivalence_requests.md](docs/equivalence_requests.md) : dossier de demande d'équivalence, pièces et matières (SA-70)
+- [docs/equivalence_matching.md](docs/equivalence_matching.md) : correspondance des matières et taux indicatif (SA-71)
+- [docs/equivalence_reports.md](docs/equivalence_reports.md) : rapport d'équivalence et décision humaine (SA-72)
 - [SEED_DATA_NOTES.md](SEED_DATA_NOTES.md) : **données fictives à remplacer**
 - [docs/backlog_suggestions.md](docs/backlog_suggestions.md) : idées hors sprint
 

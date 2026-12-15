@@ -11,7 +11,7 @@ migration `0006_agent_action_requests`, routes `app/api/v1/endpoints/agent.py`.
 
 | Règle | Mise en œuvre |
 |---|---|
-| Le LLM n'exécute ni SQL, ni Python, ni commande système | Registre fermé de 15 outils (`tools/registry.py`). Aucun n'exécute de code ou de requête libre. Un nom inconnu donne `unknown_tool`. Les arguments sont validés par Pydantic (`extra="forbid"`). |
+| Le LLM n'exécute ni SQL, ni Python, ni commande système | Registre fermé de 16 outils (`tools/registry.py`). Aucun n'exécute de code ou de requête libre. Un nom inconnu donne `unknown_tool`. Les arguments sont validés par Pydantic (`extra="forbid"`). |
 | Le LLM ne décide pas du résultat | `ToolResult.status` est fixé par le backend. Une action n'est `executed` qu'après l'écriture confirmée par la base. |
 | Aucun outil ne reçoit d'identité | Aucun argument `candidate_id`, `user_id`, `conversation_id`, rôle ou statut (vérifié par test). L'utilisateur et la conversation viennent du JWT et de la session. |
 | Un visiteur ne déclenche aucune action officielle | Une proposition `proposed` n'a aucun effet. La confirmation exige un compte candidat authentifié. |
@@ -72,16 +72,21 @@ Chaque appel passe successivement par :
 
 1. la liste blanche ;
 2. la validation Pydantic ;
-3. l'autorisation : les outils d'écriture de l'agent Action sont réservés aux candidats et aux visiteurs ;
-4. le budget d'appels (`AGENT_MAX_TOOL_CALLS`) ;
-5. le délai du tour (`AGENT_TURN_TIMEOUT_S`) : au-delà, les étapes restantes passent en `timeout` ;
-6. le délai de l'outil (`AGENT_TOOL_TIMEOUT_S`) : un résultat trop lent est écarté (`timeout`).
+3. la configuration (SA-67) : un outil désactivé par un responsable, ou dont une source est désactivée, est refusé
+   (`disabled`) ; cette configuration ne peut désactiver ni les contrôles de cette liste ni la validation humaine ;
+4. l'autorisation : les outils d'écriture de l'agent Action sont réservés aux candidats et aux visiteurs ;
+5. le budget d'appels (`AGENT_MAX_TOOL_CALLS`) ;
+6. le délai du tour (`AGENT_TURN_TIMEOUT_S`) : au-delà, les étapes restantes passent en `timeout` ;
+7. le délai de l'outil (`AGENT_TOOL_TIMEOUT_S`) : un résultat trop lent est écarté (`timeout`).
 
 Le candidat reçoit dans tous les cas une réponse expliquant l'indisponibilité.
 
 **Journalisation.** Chaque appel est enregistré dans `audit_log` (`actor_type = ai_agent`, action `agent.tool_call`).
 L'enregistrement contient : outil, agent, type, origine, statut, durée, **noms** des arguments, erreur. Les valeurs des
 arguments et le texte du message ne sont jamais journalisés.
+
+Les modifications de la configuration des outils et des sources (SA-67) sont journalisées en `agent_config.update`
+(auteur, élément, ancien et nouvel état).
 
 Les transitions des demandes sont journalisées en `agent_action.propose|confirm|cancel|approve|reject|execute|fail`.
 

@@ -2,21 +2,25 @@
 
 * Catalogue : ``services.formations`` (mêmes règles de visibilité que l'API : un brouillon n'est jamais révélé
   à un visiteur ; une formation invisible donne ``not_found``, comme le 404 de l'API).
+* SA-65 : ``search_formations`` cherche dans le catalogue publié selon les critères du candidat (même service que
+  ``GET /formations`` : recherche plein texte, établissement, type, durée) et peut enchaîner, pour chaque formation
+  trouvée, ses détails, ses conditions d'admission ou ses frais. Une information absente du catalogue est
+  signalée comme telle (``not_found`` + fait explicite), jamais complétée.
 * Documents officiels (RAG) : ``retrieve`` avec l'audience **publique** quel que soit l'utilisateur (documents publiés
   et publics uniquement), réponse avec sources, « information non trouvée » sinon. LLM indisponible : les passages
   trouvés sont renvoyés tels quels.
 """
 
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.agents.messages import text
-from app.agents.programs import visible_programs
+from app.agents.programs import topic_words, visible_programs
 from app.agents.sanitize import neutralize, sanitize_hit
 from app.agents.state import AgentContext
-from app.agents.tools.base import ToolArgs, ToolResult, tool
+from app.agents.tools.base import FollowUp, ToolArgs, ToolResult, tool
 from app.core.errors import ServiceUnavailableError
 from app.llm.client import LLMError
 from app.llm.language import detect_language
@@ -55,6 +59,35 @@ class SearchArgs(ToolArgs):
     formation_id: FormationId | None = None
 
 
+ProgramTypeCode = Annotated[str, Field(pattern=r"^(LICENCE|PREPA|INGENIERIE|MASTER)$",
+                                       description="Type de formation")]
+FormationInfo = Literal["details", "admission_conditions", "tuition_fees"]
+FOLLOW_UP_TOOLS = {"details": "get_formation_details", "admission_conditions": "get_admission_conditions",
+                   "tuition_fees": "get_tuition_fees"}
+MAX_SEARCH_RESULTS = 10
+MAX_FOLLOWED_RESULTS = 3  # au-delà, le candidat est invité à choisir une formation
+
+
+class FormationSearchArgs(ToolArgs):
+    query: str | None = Field(default=None, min_length=2, max_length=100,
+                              description="Domaine ou mots-clés cités par le candidat (ex. « intelligence "
+                                          "artificielle », « génie informatique », « marketing »)")
+    institution: InstitutionCode | None = None
+    program_type: ProgramTypeCode | None = None
+    max_duration_semesters: int | None = Field(default=None, ge=1, le=12, description="Durée maximale en semestres")
+    include: list[FormationInfo] = Field(default_factory=list, max_length=3,
+                                         description="Informations à récupérer ensuite pour chaque formation trouvée "
+                                                     f"(au plus {MAX_FOLLOWED_RESULTS} formations)")
+
+    @field_validator("query")
+    @classmethod
+    def _meaningful(cls, value: str | None) -> str | None:
+        """Sans mot significatif (« formations », « licence », « IIT »), la requête est ignorée : le type et
+        l'établissement ont leurs propres paramètres."""
+        value = value.strip() if value else None
+        return value if value and topic_words(value) else None
+
+
 def money(amount: Decimal, currency: str = "TND") -> str:
     value = f"{amount:,.3f}".rstrip("0").rstrip(".").replace(",", " ")
     return f"{value} {currency}"
@@ -75,7 +108,8 @@ def _join(items: list[str], limit: int = 5) -> str:
 
 # ------------------------------------------------------------------ catalogue
 @tool("get_formation_details", "Présentation d'une formation : durée, diplôme, contenu, débouchés, prérequis, "
-      "poursuites d'études.", agent=AGENT, args=FormationArgs)
+      "poursuites d'études.", agent=AGENT,
+      title="Détails d'une formation", sources=("catalogue",), args=FormationArgs)
 def get_formation_details(ctx: AgentContext, args: FormationArgs) -> ToolResult:
     f = catalogue.formation_detail(ctx.db, ctx.user, args.formation_id)
     parts = [f"{f.title} [{f.code}] — {f.institution.code}, {f.program_type.label}, {f.duration_semesters} "
@@ -96,11 +130,14 @@ def get_formation_details(ctx: AgentContext, args: FormationArgs) -> ToolResult:
 
 
 @tool("get_tuition_fees", "Frais de l'année académique la plus récente d'une formation (détail et total).",
-      agent=AGENT, args=FormationArgs)
+      agent=AGENT, title="Frais de scolarité", sources=("catalogue",), args=FormationArgs)
 def get_tuition_fees(ctx: AgentContext, args: FormationArgs) -> ToolResult:
     fees = catalogue.formation_fees(ctx.db, ctx.user, args.formation_id, None)
     if not fees.totals:
-        return ToolResult(status="not_found", facts=[f"Aucun frais publié pour {fees.formation.title}."])
+        return ToolResult(status="not_found",
+                          facts=[f"Les frais de {fees.formation.title} ne sont pas renseignés dans le catalogue "
+                                 "officiel publié : aucun montant ne peut être indiqué."],
+                          sources=[catalogue_source(fees.formation)], data={"formation_id": fees.formation.id})
     total = fees.totals[0]  # année la plus récente
     items = [i for i in fees.items if i.academic_year == total.academic_year]
     detail = ", ".join(f"{FEE_LABELS.get(i.fee_type.value, i.fee_type.value)} {money(i.amount, i.currency)}"
@@ -115,7 +152,8 @@ def get_tuition_fees(ctx: AgentContext, args: FormationArgs) -> ToolResult:
 
 
 @tool("get_admission_conditions", "Conditions d'admission (moyenne minimale, sections du bac acceptées, QCM, "
-      "entretien...) et prérequis d'une formation.", agent=AGENT, args=FormationArgs)
+      "entretien...) et prérequis d'une formation.", agent=AGENT,
+      title="Conditions d'admission", sources=("catalogue",), args=FormationArgs)
 def get_admission_conditions(ctx: AgentContext, args: FormationArgs) -> ToolResult:
     res = catalogue.formation_admission_conditions(ctx.db, ctx.user, args.formation_id, None)
     lines = []
@@ -129,14 +167,17 @@ def get_admission_conditions(ctx: AgentContext, args: FormationArgs) -> ToolResu
     if res.prerequisites:
         lines.append("prérequis : " + _join([p.label for p in res.prerequisites]))
     if not lines:
-        return ToolResult(status="not_found", facts=[f"Aucune condition publiée pour {res.formation.title}."])
+        return ToolResult(status="not_found",
+                          facts=[f"Les conditions d'admission de {res.formation.title} ne sont pas renseignées dans "
+                                 "le catalogue officiel publié."],
+                          sources=[catalogue_source(res.formation)], data={"formation_id": res.formation.id})
     document = res.conditions[0].source if res.conditions else None
     return ToolResult(facts=[f"Conditions d'admission de {res.formation.title} : " + " ; ".join(lines) + "."],
                       sources=[catalogue_source(res.formation, document)], data={"formation_id": res.formation.id})
 
 
 @tool("compare_formations", "Compare 2 à 4 formations : durée, frais, moyenne minimale, bacs acceptés, débouchés.",
-      agent=AGENT, args=CompareArgs)
+      agent=AGENT, title="Comparaison de formations", sources=("catalogue",), args=CompareArgs)
 def compare_formations(ctx: AgentContext, args: CompareArgs) -> ToolResult:
     cmp = catalogue.compare_formations(ctx.db, ctx.user, list(args.formation_ids), None)
     facts, sources = [], []
@@ -158,18 +199,66 @@ def compare_formations(ctx: AgentContext, args: CompareArgs) -> ToolResult:
                                                           "academic_year": cmp.academic_year})
 
 
-@tool("list_formations", "Liste des formations consultables (option : un établissement), pour demander au "
-      "candidat de préciser sa demande.", agent=AGENT, args=ListArgs)
+@tool("list_formations", "Noms des formations consultables (option : un établissement), sans détail : sert à "
+      "demander au candidat de préciser de quelle formation il parle. Pour présenter ou rechercher des "
+      "formations, utiliser search_formations.", agent=AGENT,
+      title="Liste des formations", sources=("catalogue",), args=ListArgs)
 def list_formations(ctx: AgentContext, args: ListArgs) -> ToolResult:
     programs = [p for p in visible_programs(ctx.db, ctx.user) if not args.institution or p.institution == args.institution]
     return ToolResult(options=[f"{p.title} [{p.code}] — {p.institution}" for p in programs],
                       data={"formation_ids": [p.id for p in programs]})
 
 
+def _criteria_label(args: FormationSearchArgs) -> str:
+    parts = [f"« {args.query} »"] if args.query else []
+    if args.institution:
+        parts.append(f"établissement {args.institution}")
+    if args.program_type:
+        parts.append(f"type {args.program_type.lower()}")
+    if args.max_duration_semesters:
+        parts.append(f"{args.max_duration_semesters} semestres au plus")
+    return ", ".join(parts) or "aucun critère"
+
+
+@tool("search_formations", "Recherche les formations PUBLIÉES du catalogue officiel selon les critères du candidat "
+      "(domaine ou mots-clés, établissement IIT/ISB, type de formation, durée maximale) et les présente (titre, "
+      "établissement, type, durée, résumé). Sans critère : toutes les formations publiées. Utiliser aussi quand le "
+      "candidat cite une formation absente de la liste fournie (ex. « master en médecine ») : l'outil dit qu'elle "
+      "n'existe pas. « include » enchaîne les détails, conditions d'admission ou frais de chaque formation trouvée.",
+      agent=AGENT, title="Recherche de formations", sources=("catalogue",), args=FormationSearchArgs)
+def search_formations(ctx: AgentContext, args: FormationSearchArgs) -> ToolResult:
+    items, total = catalogue.list_formations(
+        ctx.db, ctx.user, status=None, page=1, page_size=MAX_SEARCH_RESULTS, institution_code=args.institution,
+        program_type_code=args.program_type, duration_max=args.max_duration_semesters, search=args.query)
+    criteria = _criteria_label(args)
+    ctx.extras["found_program_ids"] = [f.id for f in items]  # « cette formation » au tour suivant (SA-65)
+    if not items:
+        published, _ = catalogue.list_formations(ctx.db, ctx.user, status=None, page=1, page_size=MAX_SEARCH_RESULTS)
+        facts = [f"Aucune formation publiée du catalogue officiel ne correspond à la recherche ({criteria})."]
+        if published:
+            facts.append("Formations publiées consultables : "
+                         + "; ".join(f"{f.title} [{f.code}] — {f.institution.code}" for f in published) + ".")
+        return ToolResult(status="not_found", facts=facts, data={"formation_ids": [], "total": 0})
+    facts = [f"{total} formation(s) publiée(s) correspondent à la recherche ({criteria})"
+             + (f", dont les {len(items)} premières :" if total > len(items) else " :")]
+    for f in items:
+        line = (f"{f.title} [{f.code}] — {f.institution.code}, {f.program_type.label}, {f.duration_semesters} "
+                f"semestres ({f.duration_semesters / 2:g} ans), {STUDY_MODES.get(f.study_mode.value, f.study_mode.value)}")
+        facts.append(line + (f" : {f.summary}" if f.summary else "."))
+    follow_up = [FollowUp(tool=FOLLOW_UP_TOOLS[info], args={"formation_id": f.id})
+                 for f in items for info in dict.fromkeys(args.include)] if len(items) <= MAX_FOLLOWED_RESULTS else []
+    notices = [text("search_choose_program", ctx.extras.get("language"))] \
+        if args.include and len(items) > MAX_FOLLOWED_RESULTS else []
+    return ToolResult(facts=facts, follow_up=follow_up, notices=notices,
+                      sources=[catalogue_source(FormationRef(id=f.id, code=f.code, title=f.title), f.source)
+                               for f in items],
+                      data={"formation_ids": [f.id for f in items], "total": total})
+
+
 # ------------------------------------------------------------------ documents officiels (RAG)
 @tool("search_official_documents", "Recherche dans les documents officiels publiés (brochures, FAQ, procédures) "
       "et répond avec les sources : calendrier, pièces, équivalence, paiement, déroulement de l'admission.",
-      agent=AGENT, args=SearchArgs)
+      agent=AGENT, title="Recherche dans les documents officiels", sources=("documents_officiels",), args=SearchArgs)
 def search_official_documents(ctx: AgentContext, args: SearchArgs) -> ToolResult:
     language = detect_language(args.question).language
     try:
@@ -205,5 +294,5 @@ def _doc_source(number: int, hit: Any, *, cited: bool) -> dict[str, Any]:
     return {"kind": "document", **rag_service.source_out(number, hit, cited).model_dump()}
 
 
-TOOLS = [search_official_documents, list_formations, get_formation_details, get_admission_conditions,
-         get_tuition_fees, compare_formations]
+TOOLS = [search_official_documents, list_formations, search_formations, get_formation_details,
+         get_admission_conditions, get_tuition_fees, compare_formations]

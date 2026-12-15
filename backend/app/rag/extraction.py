@@ -77,6 +77,8 @@ class TextBlock:
     text: str
     level: int = 0           # 1..6 pour un titre
     page: int | None = None  # page d'origine (PDF, ou DOCX quand les sauts de page sont connus)
+    # Tableau : cellules nettoyées (1re ligne = en-têtes), pour les lectures structurées (SA-70 : relevés de notes).
+    rows: tuple[tuple[str, ...], ...] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -218,6 +220,10 @@ def render_table(rows: list[list[str]]) -> str:
             lines.append(" ; ".join(f"{h} : {v}" if h else v for h, v in zip(header, row, strict=True) if v))
         return "\n".join(lines)
     return "\n".join(" | ".join(cell for cell in row if cell) for row in rows)
+
+
+def _frozen(rows: list[list[str]]) -> tuple[tuple[str, ...], ...]:
+    return tuple(tuple(row) for row in rows)
 
 
 def _finalize(result: ExtractionResult) -> ExtractionResult:
@@ -447,7 +453,7 @@ def _assemble_pdf_page(
             rows = tables[table_index][1]
             if table_index not in emitted_tables and rows is not None:
                 emitted_tables.add(table_index)
-                blocks.append(TextBlock(BlockKind.table, render_table(rows), page=line.page))
+                blocks.append(TextBlock(BlockKind.table, render_table(rows), page=line.page, rows=_frozen(rows)))
             previous = None
             continue
         if _is_pdf_heading(line, body_size):
@@ -472,7 +478,8 @@ def _assemble_pdf_page(
     flush()
     for index, (_, rows) in enumerate(tables):  # tableau sans ligne de texte repérée : ajouté en fin de page
         if index not in emitted_tables and rows is not None:
-            blocks.append(TextBlock(BlockKind.table, render_table(rows), page=lines[-1].page if lines else None))
+            blocks.append(TextBlock(BlockKind.table, render_table(rows), page=lines[-1].page if lines else None,
+                                    rows=_frozen(rows)))
     return blocks
 
 
@@ -550,7 +557,8 @@ def _extract_docx(data: bytes) -> ExtractionResult:
         if isinstance(item, Table):
             rows = clean_table(_docx_table_rows(item), merge_continuations=False)
             if rows:
-                result.blocks.append(TextBlock(BlockKind.table, render_table(rows), page=current_page))
+                result.blocks.append(TextBlock(BlockKind.table, render_table(rows), page=current_page,
+                                               rows=_frozen(rows)))
             else:  # tableau de mise en page (une seule colonne) : son texte est repris comme paragraphes
                 for row in _docx_table_rows(item):
                     text = clean_text(" ".join(row))

@@ -13,7 +13,7 @@ RUN pip install -r requirements-dev.txt
 
 COPY . .
 RUN sed -i 's/\r$//' docker/entrypoint.sh && chmod +x docker/entrypoint.sh \
-    && mkdir -p /app/storage/documents \
+    && mkdir -p /app/storage/documents /app/storage/equivalences \
     && useradd --create-home --uid 1000 appuser && chown -R appuser /app
 USER appuser
 

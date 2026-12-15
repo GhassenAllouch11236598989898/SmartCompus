@@ -146,5 +146,5 @@ def test_list_tools(api):
     r = api.get("/api/v1/agent/outils")
     assert r.status_code == 200
     tools = {t["name"]: t for t in r.json()}
-    assert len(tools) == 15 and tools["prepare_preinscription"]["kind"] == "write"
+    assert len(tools) == 16 and tools["prepare_preinscription"]["kind"] == "write"
     assert tools["get_tuition_fees"]["parameters"]["required"] == ["formation_id"]

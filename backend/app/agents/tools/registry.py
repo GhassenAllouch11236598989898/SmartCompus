@@ -37,6 +37,10 @@ class ToolRegistry:
     def names(self) -> list[str]:
         return list(self._tools)
 
+    @property
+    def tools(self) -> list[AgentTool]:
+        return list(self._tools.values())
+
     def for_agent(self, agent: str) -> list[AgentTool]:
         return [t for t in self._tools.values() if t.agent == agent]
 

@@ -94,6 +94,39 @@ class Settings(BaseSettings):
     agent_tool_timeout_s: float = Field(default=30.0, gt=0, le=300)
     agent_turn_timeout_s: float = Field(default=120.0, gt=0, le=600)
     agent_action_ttl_hours: int = Field(default=72, ge=1, le=720)
+    # --- Demandes d'équivalence (SA-70, docs/equivalence_requests.md) : pièces PRIVÉES des candidats, rangées hors du
+    # stockage des documents officiels (jamais indexées dans le RAG) ; taille et nombre de pièces par demande ; repli
+    # LLM pour structurer les matières quand les règles (tableaux, rubriques) ne reconnaissent rien.
+    equivalence_storage_dir: str = "storage/equivalences"
+    equivalence_max_upload_mb: int = Field(default=10, ge=1, le=100)
+    equivalence_max_documents: int = Field(default=20, ge=1, le=100)
+    equivalence_llm_extraction: bool = True
+    equivalence_llm_max_tokens: int = Field(default=3072, ge=256, le=16384)
+    equivalence_llm_max_windows: int = Field(default=6, ge=1, le=50)
+    # --- Correspondance des matières (SA-71, docs/equivalence_matching.md) : pondérations des critères (normalisées
+    # sur les critères disponibles), calibration des similarités cosinus (mesurée sur bge-m3 : matières sans rapport
+    # 0,45-0,63, matières proches 0,78-0,80 ; compétences : preuves pertinentes 0,69-0,85, sans rapport 0,47-0,51),
+    # seuils des catégories, système de crédits comparable.
+    equivalence_weight_content: float = Field(default=0.40, ge=0, le=1)
+    equivalence_weight_competencies: float = Field(default=0.30, ge=0, le=1)
+    equivalence_weight_credits: float = Field(default=0.15, ge=0, le=1)
+    equivalence_weight_hours: float = Field(default=0.15, ge=0, le=1)
+    equivalence_similarity_floor: float = Field(default=0.62, ge=0, lt=1)
+    equivalence_similarity_ceiling: float = Field(default=0.85, gt=0, le=1)
+    equivalence_pairing_threshold: float = Field(default=0.25, ge=0, le=1)
+    equivalence_competency_floor: float = Field(default=0.55, ge=0, lt=1)
+    equivalence_competency_ceiling: float = Field(default=0.75, gt=0, le=1)
+    equivalence_title_threshold: float = Field(default=0.3, ge=0, le=1)
+    equivalence_competency_threshold: float = Field(default=0.5, ge=0, le=1)
+    equivalence_strong_threshold: float = Field(default=0.75, ge=0, le=1)
+    equivalence_partial_threshold: float = Field(default=0.5, ge=0, le=1)
+    equivalence_min_information: float = Field(default=0.45, ge=0, le=1)
+    equivalence_max_group_size: int = Field(default=3, ge=1, le=10)
+    # Pays dont les crédits sont dans le même système que les programmes officiels (LMD tunisien) ; ailleurs, les
+    # crédits ne sont pas comparés faute de règle de conversion validée (codes ISO séparés par des virgules).
+    equivalence_credit_countries: str = "TN"
+    equivalence_llm_review: bool = True
+    equivalence_llm_max_reviews: int = Field(default=5, ge=0, le=50)
 
     @property
     def cors_origin_list(self) -> list[str]:

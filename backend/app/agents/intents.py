@@ -20,6 +20,7 @@ from app.llm.text import normalize, parse_json_object
 class Intent(str, enum.Enum):
     greeting = "greeting"                    # salutation, remerciement
     program_info = "program_info"            # frais, conditions, durée, débouchés, contenu d'une formation
+    program_search = "program_search"        # SA-65 : lister / rechercher des formations selon des critères
     comparison = "comparison"                # comparer plusieurs formations
     document_question = "document_question"  # procédure, calendrier, pièces, équivalence... (documents officiels)
     orientation = "orientation"              # « quelle formation pour moi ? »
@@ -65,9 +66,23 @@ _RULES: list[tuple[Intent, re.Pattern[str]]] = [
         r"chnoua el far9", r"el far9", r"شنوه الفرق", r"الفرق", r"احسن", r"ولا")),
     (Intent.orientation, _rx(
         r"orient\w*", r"conseill?\w*", r"recommand\w*", r"quelle formation", r"quoi choisir", r"que choisir",
-        r"me convient", r"pour moi", r"ynesbni", r"ynasbni", r"tnasbni", r"chnowa na9ra", r"chnoua na9ra",
+        r"me convien\w*", r"pour moi", r"selon mon profil", r"adaptee?s? a mon profil",
+        # SA-66 : poursuite d'études / réorientation
+        r"(?:poursuivre|continuer|reprendre) (?:mes|des|les) etudes", r"reorient\w*", r"quelle suite",
+        r"apres (?:ma|mon) (?:licence|bac|master|prepa|bts|l[123])", r"n?kammel (?:9raya|9rayti|el 9raya)",
+        r"نكمل (?:ال)?قراي\w*", r"ynesbni", r"ynasbni", r"tnasbni", r"chnowa na9ra", r"chnoua na9ra",
         r"chnia na9ra", r"chnowa nakhtar", r"nakhtar", r"تنصحني", r"ينسبني", r"يناسبني", r"شنوه نقرا",
         r"شنوه نختار", r"نختار", r"توجيه")),
+    # SA-65 : catalogue (« quelles formations à l'IIT ? », « propose-moi les formations en IA »)
+    (Intent.program_search, _rx(
+        r"(?:quels?|quelles?) (?:sont )?(?:les |vos )?(?:formations|filieres|specialites|licences|masters|cursus)",
+        r"(?:liste|catalogue|ensemble) (?:des |de vos |de |du )?(?:formations|filieres|licences|masters)",
+        r"formations (?:disponibles|proposees|offertes|existantes|ouvertes)",
+        r"(?:propose|proposez|proposer|montre|montrez|cherche|cherchez|trouve|trouvez|donne|donnez|affiche|liste)"
+        r"(?:-moi|-nous| moi| nous)? (?:les |des |une |la |vos )?(?:formations?|filieres?|licences?|masters?)",
+        r"(?:y a-t-il|existe-t-il|avez-vous|vous avez|il y a)(?: une| des)? (?:formations?|licences?|masters?|filieres?)",
+        r"(?:chnowa|chnoua|chnia|ama) (?:el |les )?formations?", r"formations? el mawjoud\w*", r"famma formations?",
+        r"شنوه التكوينات", r"شنيه التكوينات", r"التكوينات الموجوده", r"فما تكوين\w*")),
     (Intent.program_info, _rx(
         r"frais", r"prix", r"cout", r"tarifs?", r"combien", r"9adech", r"9adeh", r"qadech", r"flous\w*",
         r"duree", r"combien d'annees", r"tdoum", r"conditions?", r"admission", r"moyenne minimale",
@@ -129,6 +144,7 @@ INTENT_SYSTEM = """Tu classes le message d'un candidat qui s'adresse à l'assist
 Intentions possibles :
 - greeting : salutation ou remerciement seul
 - program_info : frais, conditions d'admission, durée, débouchés ou contenu d'une formation
+- program_search : lister les formations disponibles ou chercher des formations selon des critères (domaine, établissement, type)
 - comparison : comparer plusieurs formations
 - document_question : procédure, calendrier, pièces à fournir, équivalence, paiement, vie étudiante
 - orientation : demande de conseil sur la formation à choisir

@@ -70,7 +70,8 @@ def propose(ctx: AgentContext, action_type: AgentActionType, *, institution: Ins
 
 @tool("prepare_preinscription", "Prépare une demande de préinscription à une formation publiée (campagne ouverte). "
       "La demande reste en attente de la confirmation du candidat et de la validation d'un responsable.",
-      agent=AGENT, kind=ToolKind.write, args=PreinscriptionArgs)
+      agent=AGENT, title="Préparation d'une préinscription", sources=("catalogue",), kind=ToolKind.write,
+      args=PreinscriptionArgs)
 def prepare_preinscription(ctx: AgentContext, args: PreinscriptionArgs) -> ToolResult:
     program = published_program(ctx, args.formation_id)
     language = ctx.extras.get("language")
@@ -84,7 +85,8 @@ def prepare_preinscription(ctx: AgentContext, args: PreinscriptionArgs) -> ToolR
 
 
 @tool("prepare_appointment", "Prépare une demande de rendez-vous d'orientation ou d'entretien avec un établissement. "
-      "La date est fixée par un responsable après confirmation du candidat.", agent=AGENT, kind=ToolKind.write,
+      "La date est fixée par un responsable après confirmation du candidat.", agent=AGENT,
+      title="Préparation d'un rendez-vous", sources=("catalogue",), kind=ToolKind.write,
       args=AppointmentArgs)
 def prepare_appointment(ctx: AgentContext, args: AppointmentArgs) -> ToolResult:
     program = published_program(ctx, args.formation_id) if args.formation_id else None
@@ -108,7 +110,8 @@ def prepare_appointment(ctx: AgentContext, args: AppointmentArgs) -> ToolResult:
 
 
 @tool("generate_candidate_quiz", "QCM de positionnement : non disponible dans le backend (aucun générateur), "
-      "l'établissement l'envoie après la préinscription.", agent=AGENT, args=QuizArgs)
+      "l'établissement l'envoie après la préinscription.", agent=AGENT,
+      title="QCM de positionnement", sources=(), args=QuizArgs)
 def generate_candidate_quiz(ctx: AgentContext, args: QuizArgs) -> ToolResult:
     del args
     return ToolResult(status="unavailable", notices=[text("quiz_unavailable", ctx.extras.get("language"))],

@@ -121,7 +121,7 @@ def test_orientation_scores_are_explained(db, program_id):
     mkt = next(m for m in master if m.code == "ISB-MAS-MKT") if any(m.code == "ISB-MAS-MKT" for m in master) else None
     assert mkt is None or any("bac+3" in w for w in mkt.warnings)
     assert level_rank("bac+2") == 2 and level_rank("terminale") == 0 and level_rank(None) is None
-    assert missing_fields({"niveau": "bac"}) == ["section_bac", "moyenne", "interets"]
+    assert missing_fields({"niveau": "bac"}) == ["domaine", "section_bac", "moyenne", "objectif"]  # SA-66
 
 
 # ------------------------------------------------------------------ plan du Supervisor
@@ -200,7 +200,7 @@ def test_orientation_saves_pending_recommendations(db, conversation, llm):
 
 def test_incomplete_profile_asks_next_question(db, conversation, llm):
     state = turn(db, conversation, "Quelle formation me convient ?", llm=llm).state
-    assert state["missing_fields"] == ["niveau", "section_bac", "moyenne", "interets"]
+    assert state["missing_fields"] == ["diplome", "domaine", "moyenne", "objectif"]  # SA-66
     assert state["answer"].endswith(state["next_question"])
     assert not db.scalars(select(Recommendation).where(Recommendation.conversation_id == conversation.id)).all()
 

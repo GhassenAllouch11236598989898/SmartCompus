@@ -18,21 +18,22 @@ Le code se trouve dans `app/agents/tools/` et `app/agents/tool_calling.py`. La r
 Le `status` est fixé **par le backend** : `ok`, `not_found`, `unavailable`, `needs_confirmation`, `refused`,
 `invalid_arguments`, `unknown_tool`, `limit_reached`, `timeout` (SA-63) ou `error`. Le LLM ne décide jamais qu'une opération a réussi.
 
-## 2. Registre (`tools/registry.py`) : liste blanche de 15 outils
+## 2. Registre (`tools/registry.py`) : liste blanche de 16 outils
 
 | Outil | Agent | Type | Arguments validés | Service appelé |
 |---|---|---|---|---|
 | `search_official_documents` | Information | lecture | `question` (3 à 2000 caractères), `formation_id?` | `rag.retrieval.retrieve` (audience publique) puis `rag.answering` |
-| `list_formations` | Information | lecture | `institution?` (IIT ou ISB) | formations visibles par l'utilisateur |
+| `list_formations` | Information | lecture | `institution?` (IIT ou ISB) | formations visibles par l'utilisateur (noms seuls, pour une demande de précision) |
+| `search_formations` (SA-65) | Information | lecture | `query?` (2 à 100 caractères, ignorée sans mot significatif), `institution?`, `program_type?` (LICENCE, PREPA, INGENIERIE, MASTER), `max_duration_semesters?` (1 à 12), `include?` (`details`, `admission_conditions`, `tuition_fees`) | `services.formations.list_formations` (le service de `GET /formations` : publiées uniquement, recherche plein texte), puis appels suivants pour au plus 3 formations trouvées |
 | `get_formation_details` | Information | lecture | `formation_id` (entier ≥ 1) | `services.formations.formation_detail` |
 | `get_admission_conditions` | Information | lecture | `formation_id` | `formation_admission_conditions` |
 | `get_tuition_fees` | Information | lecture | `formation_id` | `formation_fees` (année la plus récente) |
 | `compare_formations` | Information | lecture | `formation_ids` (2 à 4) | `compare_formations` |
 | `extract_candidate_profile` | Profil | lecture | `message` | règles SA-37 (`extract_profile`) |
-| `update_candidate_profile` | Profil | écriture | `updates` : uniquement les champs du profil, bornés (moyenne de la forme `15` ou `14,5`) | mémoire de **la conversation courante** |
+| `update_candidate_profile` | Profil | écriture | `updates` : uniquement les champs du profil, bornés (moyenne de la forme `15` ou `14,5`), dont `diplome` et `domaine` (SA-66) ; `replace` : listes à remplacer au lieu de compléter (`interets`, `preferences`, `contraintes`) | mémoire de **la conversation courante** |
 | `get_candidate_profile` | Profil | lecture | aucun | mémoire, plus le `candidate_profile` **du candidat connecté** |
 | `analyze_candidate_interests` | Orientation | lecture | aucun | intérêts du candidat comparés aux formations publiées |
-| `recommend_formations` | Orientation | écriture | `limit` (1 à 3), `include_fees` | score explicable, `recommendations` en attente de revue |
+| `recommend_formations` | Orientation | écriture | `limit` (1 à 3), `include_fees` | catégorie (compatible / potentiel), score explicable, conditions remplies / à confirmer / non remplies, débouchés du catalogue ; `recommendations` en attente de revue ; `not_found` expliqué si aucune formation n'est accessible (SA-66) |
 | `explain_recommendation` | Orientation | lecture | `formation_id` | score d'une formation publiée |
 | `prepare_preinscription` | Action | écriture | `formation_id` | règles métier (formation publiée, campagne ouverte), puis **proposition** |
 | `prepare_appointment` | Action | écriture | `formation_id?` ou `institution?` (au moins l'un des deux), `preferred_mode?` | idem |
@@ -72,12 +73,14 @@ Chaque appel suit les mêmes étapes :
 1. vérifier que l'outil figure dans le registre, sinon `unknown_tool` ;
 2. valider les arguments (`args_model.model_validate`), sinon `invalid_arguments` avec les **noms** des champs fautifs
    (jamais leurs valeurs) ;
-3. vérifier l'autorisation (SA-63, `guard.authorize`) : un compte du personnel ne peut pas préparer de démarche,
+3. vérifier que l'outil et ses sources sont activés (SA-67, `capabilities.blocked`), sinon `disabled` et message
+   « fonctionnalité désactivée » au candidat ; voir `docs/agent_configuration.md` ;
+4. vérifier l'autorisation (SA-63, `guard.authorize`) : un compte du personnel ne peut pas préparer de démarche,
    sinon `refused` ; vérifier le délai du tour, sinon `timeout` ;
-4. exécuter le handler avec le contexte du backend (session SQL, utilisateur, conversation, LLM, embeddings) ;
-5. convertir les erreurs métier en statut : formation invisible → `not_found`, service indisponible → `unavailable`,
+5. exécuter le handler avec le contexte du backend (session SQL, utilisateur, conversation, LLM, embeddings) ;
+6. convertir les erreurs métier en statut : formation invisible → `not_found`, service indisponible → `unavailable`,
    accès refusé → `refused` ; outil plus lent que `AGENT_TOOL_TIMEOUT_S` → `timeout` (résultat écarté) ;
-6. tracer l'appel dans `ToolCallRecord` : outil, agent, type, origine (`rules`, `llm` ou `follow_up`), statut, durée,
+7. tracer l'appel dans `ToolCallRecord` : outil, agent, type, origine (`rules`, `llm` ou `follow_up`), statut, durée,
    noms des arguments ; depuis SA-63, chaque appel est aussi journalisé dans `audit_log` (`agent.tool_call`).
 
 **Appels séquentiels.** Les étapes s'exécutent dans l'ordre. Le Supervisor passe d'un agent à l'autre jusqu'à la fin du
@@ -144,7 +147,7 @@ L'échange est enregistré dans la même conversation que `/chat` (`messages`), 
 
 ### `GET /api/v1/agent/outils`
 
-Renvoie la description publique des 15 outils.
+Renvoie la description publique des 16 outils.
 
 ## 7. Scénarios testés
 
@@ -164,12 +167,47 @@ Les tests se trouvent dans `tests/test_agent_api.py`, `tests/test_agent_tools.py
 | — | Budget | `AGENT_MAX_TOOL_CALLS=3` : exactement 3 appels exécutés, le reste est tracé `limit_reached`. |
 | — | RAG | Corpus FICTIF SA-57 : réponse avec citation `[1]` et source `cited`. Sans LLM : passages renvoyés tels quels. Les 3 documents témoins (brouillon, version remplacée, note interne) ne sont **jamais** cités. |
 
+## 7 bis. Consultation des formations (SA-65)
+
+Tests : `tests/test_agent_catalogue_tools.py`.
+
+**Recherche dans le catalogue.** L'intention `program_search` (« quelles formations à l'IIT ? », « propose-moi
+les formations en IA », « chnowa el formations fel ISB ? ») appelle `search_formations`. Les critères sont tirés du
+message (`programs.search_criteria`) : un sujet (« dans le domaine de… », « en lien avec… », « master en… »), un
+établissement et un type de formation. La recherche réutilise le service de `GET /formations` : formations
+**publiées** uniquement, recherche plein texte en français sur le titre, le résumé et la description.
+
+**Formation précisée.** Le sujet sert aussi à départager les formations reconnues, segment par segment : « génie
+informatique » désigne le cycle ingénieur, pas la licence. Si aucune formation reconnue ne correspond au sujet
+(« master en médecine », alors que le seul master est en marketing), aucune n'est retenue. L'agent appelle alors
+`search_formations`, qui répond qu'aucune formation publiée ne correspond et liste les formations réelles. La
+formation du tour précédent n'est pas reprise.
+
+**Formation courante.** Les formations trouvées par une recherche deviennent la formation courante de la
+conversation (« et ses frais ? » au tour suivant). Une recherche sans résultat efface la formation courante.
+
+**Aucune information inventée.**
+
+| Situation | Réponse |
+|---|---|
+| Recherche sans résultat | `not_found`, avec un fait explicite (« Aucune formation publiée… ne correspond ») et la liste des formations publiées. |
+| Frais ou conditions non renseignés | `not_found`, avec un fait explicite (« ne sont pas renseignés dans le catalogue officiel publié »). Aucun montant n'est transmis au LLM. |
+| Formation inexistante ou brouillon (identifiant) | `not_found`, avec le message du backend « Cette formation n'existe pas dans le catalogue officiel publié ». Aucun fait ni aucune source : un brouillon n'est pas révélé. |
+| Frais ou conditions demandés sans formation | `list_formations`, puis une **demande de précision** (le catalogue fait foi : pas de recherche documentaire). |
+| Service du catalogue indisponible | `unavailable`, avec le message du backend « Le service … est momentanément indisponible ». |
+| LLM indisponible | Réponse construite par le backend à partir des faits vérifiés. |
+| `list_formations` choisi par le LLM | La liste est affichée sous « Formations consultables : ». Elle était auparavant ignorée sans demande de précision. |
+
 ## 8. Configuration
 
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `AGENT_MAX_TOOL_CALLS` | 8 | Nombre maximal d'appels d'outils par tour (plan, appels suivants et propositions du LLM). |
 | `AGENT_LLM_TOOL_SELECTION` | `true` | Sélection des outils par le LLM quand les règles ne reconnaissent pas l'intention. |
+
+SA-67 : les outils et les sources autorisés se règlent **sans redémarrage** par l'API `/agent/configuration`
+(responsables). Les outils indisponibles ne sont ni planifiés par les règles, ni présentés au LLM, ni exécutés.
+Voir `docs/agent_configuration.md`.
 
 ## 9. Limites
 

@@ -19,6 +19,14 @@ TEXTS: dict[str, dict[str, str]] = {
         _TN: "عسلامة ! أنا المساعد متاع SmartCampus للـ IIT و ISB. نجم نعاونك على التكوينات، شروط القبول والمصاريف، "
              "نوجهك حسب البروفيل متاعك ونحضرلك تسجيل أولي ولا موعد.",
     },
+    "feature_disabled": {  # SA-67 : outil ou source désactivé par un responsable
+        _FR: "Cette fonctionnalité de l'assistant est momentanément désactivée par l'établissement : je ne peux pas "
+             "répondre à cette partie de votre demande. Vous pouvez contacter le service des admissions.",
+        _AZ: "El fonctionnalité hedhi mwa99fa tawa men 3and l'établissement : ma najemch njewbek 3la el ju2 hedha. "
+             "Tnajem tkallem service des admissions.",
+        _TN: "الخدمة هاذي موقفة توا من عند المؤسسة : ما نجمش نجاوبك على الجزء هذا من الطلب متاعك. تنجم تكلم مصلحة "
+             "القبول.",
+    },
     "out_of_scope": {
         _FR: "Je ne peux répondre qu'aux questions sur les études à l'IIT et à l'ISB : formations, admission, "
              "frais, orientation et démarches. Que souhaitez-vous savoir ?",
@@ -35,6 +43,30 @@ TEXTS: dict[str, dict[str, str]] = {
         _FR: "Quelles formations voulez-vous comparer ? Citez-en au moins deux parmi :",
         _AZ: "Ama formations t7eb tcompari ? 9oulli zouz 3al a9al mel lista :",
         _TN: "أما تكوينات تحب تقارن ؟ قلي زوز على الأقل من :",
+    },
+    # SA-65 : consultation du catalogue
+    "formations_list": {
+        _FR: "Formations consultables :",
+        _AZ: "El formations el mawjoudin :",
+        _TN: "التكوينات الموجودة :",
+    },
+    "program_not_found": {
+        _FR: "Cette formation n'existe pas dans le catalogue officiel publié (ou n'est pas consultable).",
+        _AZ: "El formation hedhi mich mawjouda fel catalogue officiel.",
+        _TN: "التكوين هذا موش موجود في الكتالوغ الرسمي.",
+    },
+    "service_unavailable": {
+        _FR: "Le service qui fournit cette information est momentanément indisponible : je ne peux pas vous la "
+             "donner pour le moment. Réessayez plus tard ou contactez le service des admissions.",
+        _AZ: "El service elli ya3ti el ma3louma hedhi mich disponible tawa. 3awed ba3d chwaya walla kallem "
+             "service des admissions.",
+        _TN: "الخدمة اللي تعطي المعلومة هذي موش متوفرة توا. عاود بعد شوية ولا كلم مصلحة القبول.",
+    },
+    "search_choose_program": {
+        _FR: "Plusieurs formations correspondent : précisez laquelle vous intéresse pour obtenir ses conditions "
+             "d'admission ou ses frais.",
+        _AZ: "Famma barcha formations : 9olli ama wa7da t7eb bech na3tik chouroutha walla flousha.",
+        _TN: "فما برشا تكوينات : قلي أما واحد تحب باش نعطيك الشروط ولا المصاريف متاعو.",
     },
     "facts_intro": {
         _FR: "Voici les informations officielles :",
@@ -113,6 +145,22 @@ TEXTS: dict[str, dict[str, str]] = {
 }
 
 NEXT_QUESTIONS: dict[str, dict[str, str]] = {
+    # SA-66 : diplôme, domaine et objectifs
+    "diplome": {
+        _FR: "Quel diplôme avez-vous obtenu ou préparez-vous actuellement (bac, licence, BTS...) ?",
+        _AZ: "Chnowa el diplôme elli 3andek walla elli t7adher fih tawa (bac, licence...) ?",
+        _TN: "شنوة الديبلوم اللي عندك ولا اللي تحضر فيه توا (باك، ليسانس...) ؟",
+    },
+    "domaine": {
+        _FR: "Dans quel domaine souhaitez-vous vous spécialiser (informatique, IA, gestion, marketing...) ?",
+        _AZ: "Fi ama domaine t7eb tetkhasses (info, IA, gestion, marketing...) ?",
+        _TN: "في أما مجال تحب تتخصص (إعلامية، ذكاء اصطناعي، تصرف، ماركتينغ...) ؟",
+    },
+    "objectif": {
+        _FR: "Quel est votre objectif après la formation (métier visé, poursuite d'études...) ?",
+        _AZ: "Chnowa l'objectif mte3ek ba3d el formation (khedma, tkammel 9raytek...) ?",
+        _TN: "شنوة الهدف متاعك بعد التكوين (خدمة، تكمل قرايتك...) ؟",
+    },
     "niveau": {
         _FR: "Quel est votre niveau d'études actuel (terminale, bachelier, bac+2...) ?",
         _AZ: "Chnowa niveau mte3ek tawa (terminale, bac, bac+2...) ?",

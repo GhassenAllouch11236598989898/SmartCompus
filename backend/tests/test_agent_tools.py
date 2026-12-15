@@ -26,7 +26,8 @@ from evaluation.rag import corpus as rag_corpus
 from scripts.load_rag_corpus import load_corpus
 
 EXPECTED_TOOLS = {
-    "search_official_documents", "list_formations", "get_formation_details", "get_admission_conditions",
+    "search_official_documents", "list_formations", "search_formations", "get_formation_details",
+    "get_admission_conditions",
     "get_tuition_fees", "compare_formations", "extract_candidate_profile", "update_candidate_profile",
     "get_candidate_profile", "analyze_candidate_interests", "recommend_formations", "explain_recommendation",
     "prepare_preinscription", "prepare_appointment", "generate_candidate_quiz",

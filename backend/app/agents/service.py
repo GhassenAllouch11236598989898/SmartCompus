@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.agents import guard
 from app.agents.graph import agent_graph, recursion_limit
 from app.agents.messages import text
+from app.agents.nodes.respond import ASK_NEXT
 from app.agents.state import AgentContext, AgentState
 from app.core.config import get_settings
 from app.core.errors import ConflictError, ForbiddenError, UnprocessableError
@@ -75,6 +76,13 @@ def run_graph(ctx: AgentContext, message: str) -> dict[str, Any]:
         return {**initial, "answer": text("error", language), "answer_source": "error", "error": "recursion_limit"}
 
 
+def asked_field(state: dict[str, Any]) -> str | None:
+    """SA-66 : champ du profil sur lequel porte la question affichée au candidat (même règle que ``respond``)."""
+    if state.get("next_question") and state.get("intent") in ASK_NEXT and state.get("missing_fields"):
+        return state["missing_fields"][0]
+    return None
+
+
 def _note_question(memory: ConversationMemory, content: str, language: str) -> None:
     """Mémoire courte du tour (question posée, langue) ; le profil est mis à jour par l'agent Profil."""
     memory.questions.append(content[:200])
@@ -103,7 +111,11 @@ def run_agent(db: Session, llm: LLMClient, embedder: EmbeddingClient, conversati
     guess = detect_language(content)
     _note_question(memory, content, guess.language.value)
     ctx = AgentContext(db=db, llm=llm, embedder=embedder, conversation=conversation, memory=memory, user=user,
-                       extras={"last_program_ids": agent_memory.get("last_program_ids") or []})
+                       extras={"last_program_ids": agent_memory.get("last_program_ids") or [],
+                               # SA-66 : parcours d'orientation (question posée, questions refusées)
+                               "asked_field": agent_memory.get("asked_field"),
+                               "skipped_fields": list(agent_memory.get("skipped_fields") or []),
+                               "last_intent": agent_memory.get("last_intent")})
     guard.start_turn(ctx)
 
     state = run_graph(ctx, content)
@@ -117,8 +129,13 @@ def run_agent(db: Session, llm: LLMClient, embedder: EmbeddingClient, conversati
                       content=answer, detected_language=reply_lang.language,
                       language_confidence=reply_lang.confidence)
     db.add_all([user_msg, bot_msg])
-    agent_memory.update({"last_program_ids": state.get("program_ids") or agent_memory.get("last_program_ids") or [],
-                         "last_intent": state.get("intent")})
+    # SA-65 : formations citées, sinon trouvées par search_formations (« cette formation » au tour suivant)
+    # (recherche sans résultat : plus de formation courante, pour ne pas répondre ensuite sur une autre)
+    found = ctx.extras.get("found_program_ids")
+    last_programs = state.get("program_ids") or (found if found is not None
+                                                 else agent_memory.get("last_program_ids") or [])
+    agent_memory.update({"last_program_ids": last_programs, "last_intent": state.get("intent"),
+                         "asked_field": asked_field(state), "skipped_fields": ctx.extras.get("skipped_fields") or []})
     conversation.memory = {**memory.to_json(), AGENT_MEMORY_KEY: agent_memory}
     conversation.last_message_at = datetime.now(UTC)
     try:

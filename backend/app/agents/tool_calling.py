@@ -11,6 +11,10 @@
 **Appel** (``execute_call``) : outil inconnu, arguments invalides, outil indisponible ou erreur métier produisent un
 ``ToolResult`` avec un statut explicite ; chaque appel est tracé (outil, agent, type, origine, statut, durée).
 Les appels sont séquentiels ; un outil peut demander des appels suivants (``follow_up``), revalidés et comptés.
+
+SA-67 : un outil désactivé par un responsable, ou dont une source est désactivée, n'est jamais proposé au LLM ; s'il
+est malgré tout demandé (LLM, règles, appel suivant), l'appel est refusé avec le statut ``disabled`` et le candidat
+est informé que la fonctionnalité est indisponible.
 """
 
 import json
@@ -21,7 +25,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from app.agents import guard
+from app.agents import capabilities, guard
 from app.agents.messages import text
 from app.agents.programs import visible_programs
 from app.agents.sanitize import as_data
@@ -59,6 +63,9 @@ class LLMToolCall(BaseModel):
 
 class LLMToolPlan(BaseModel):
     tool_calls: list[LLMToolCall] = Field(default_factory=list, max_length=20)
+
+
+_FORMATION_FIELDS = {"formation_id", "formation_ids"}
 
 
 def _status_of(exc: AppError) -> str:
@@ -100,6 +107,9 @@ def _execute(ctx: AgentContext, name: str, args: dict[str, Any], *, origin: str,
         return record, ToolResult(status="invalid_arguments", data={"fields": fields})
     record.agent, record.kind = tool.agent, tool.kind.value
     language = ctx.extras.get("language")
+    if reason := capabilities.blocked(ctx, tool):  # SA-67 : revérifié à chaque appel, appels suivants compris
+        record.status, record.error = "disabled", reason
+        return record, ToolResult(status="disabled", notices=[text("feature_disabled", language)])
     if refusal := guard.authorize(ctx, tool):
         record.status, record.error = "refused", refusal
         return record, ToolResult(status="refused", notices=[text("action_forbidden", language)])
@@ -111,6 +121,11 @@ def _execute(ctx: AgentContext, name: str, args: dict[str, Any], *, origin: str,
         result = tool.handler(ctx, parsed)
     except AppError as exc:
         result = ToolResult(status=_status_of(exc), data={"reason": exc.code})
+        if result.status == "not_found" and _FORMATION_FIELDS & set(tool.args_model.model_fields):
+            # SA-65 : formation inexistante ou non publiée -> dit explicitement, sans révéler un brouillon
+            result.notices.append(text("program_not_found", language))
+        elif result.status == "unavailable":  # SA-65 : service indisponible -> dit explicitement, n'invente rien
+            result.notices.append(text("service_unavailable", language))
         record.error = exc.code
     record.duration_ms = round((time.perf_counter() - start) * 1000, 1)
     if guard.tool_too_slow(record.duration_ms):  # résultat écarté : on ne répond pas avec un service défaillant
@@ -138,9 +153,12 @@ def plan_with_llm(ctx: AgentContext, message: str, *, max_calls: int, llm: LLMCl
                   registry: ToolRegistry = REGISTRY) -> tuple[list[PlanStep], list[dict[str, Any]]]:
     """(étapes validées, appels refusés tracés). Liste vide si le LLM est indisponible ou hors format."""
     llm = llm or ctx.llm
-    formations = "\n".join(f"{p.id} : {p.code} — {p.title}" for p in visible_programs(ctx.db, ctx.user))
+    state = capabilities.state_of(ctx)  # SA-67 : seuls les outils disponibles sont présentés au LLM
+    formations = ("\n".join(f"{p.id} : {p.code} — {p.title}" for p in visible_programs(ctx.db, ctx.user))
+                  if state.source_enabled("catalogue") else "(catalogue indisponible)")
+    offered = [t.schema() for t in registry.tools if not state.blocked(t)]
     system = PLANNER_SYSTEM.format(max_calls=max_calls, formations=formations,
-                                   tools=json.dumps(registry.describe(), ensure_ascii=False))
+                                   tools=json.dumps(offered, ensure_ascii=False))
     try:
         raw = llm.chat([ChatMessage("system", system), ChatMessage("user", as_data(message[:2000]))],
                        temperature=0.0, max_tokens=300, json_mode=True).content
@@ -164,6 +182,10 @@ def plan_with_llm(ctx: AgentContext, message: str, *, max_calls: int, llm: LLMCl
             rejected.append(ToolCallRecord(call.name, registry.get(call.name).agent, None, "llm",
                                            "invalid_arguments", argument_names=sorted(call.arguments),
                                            error="invalid_arguments").as_dict())
+            continue
+        if reason := state.blocked(tool):
+            rejected.append(ToolCallRecord(tool.name, tool.agent, tool.kind.value, "llm", "disabled",
+                                           error=reason).as_dict())
             continue
         steps.append(PlanStep(tool=tool.name, agent=tool.agent, args=call.arguments, origin="llm"))
     return steps, rejected

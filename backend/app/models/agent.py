@@ -16,7 +16,18 @@ chaque changement de statut est historisé (``status_history``).
 import enum
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, Text, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -94,3 +105,32 @@ class AgentActionRequest(IdMixin, TimestampMixin, DemoMixin, Base):
 
     institution = relationship("Institution")
     program = relationship("Program")
+
+
+# ---------------------------------------------------------------- SA-67 : configuration des outils et des sources
+class AgentCapabilityScope(str, enum.Enum):
+    tool = "tool"
+    source = "source"
+
+
+class AgentCapabilitySetting(IdMixin, TimestampMixin, Base):
+    """État choisi par un responsable pour un outil ou une source de l'agent (SA-67).
+
+    Seuls les écarts au comportement par défaut sont enregistrés : sans ligne, l'outil ou la source est **activé**.
+    ``code`` désigne un outil de la liste blanche (``agents.tools.registry``) ou une source de ``tools.base.SOURCES`` :
+    l'API refuse tout autre code, aucun outil ne peut être ajouté depuis la base. Aucune suppression physique
+    (trigger ``prevent_delete``) : on réactive en repassant ``enabled`` à vrai ; chaque modification est journalisée
+    dans ``audit_log``.
+    """
+
+    __tablename__ = "agent_capability_settings"
+    __table_args__ = (
+        UniqueConstraint("scope", "code"),
+        CheckConstraint("code ~ '^[a-z][a-z_]{0,63}$'", name="code_format"),
+    )
+
+    scope: Mapped[AgentCapabilityScope] = mapped_column(pg_enum(AgentCapabilityScope, "agent_capability_scope"),
+                                                        nullable=False)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)

@@ -338,6 +338,39 @@ class CareerOutcome(IdMixin, TimestampMixin, DemoMixin, SourcedMixin, Base):
     program: Mapped[Program] = relationship(back_populates="career_outcomes")
 
 
+class ProgramCourse(IdMixin, TimestampMixin, DemoMixin, SourcedMixin, Base):
+    """SA-71 — matière (unité / élément d'enseignement) du programme officiel d'une formation.
+
+    Référentiel de la comparaison des matières d'un candidat (équivalences). Chaque matière cite son document
+    source officiel (``source_document_id``, obligatoire) et son année universitaire. Aucune matière n'est inventée :
+    sans ligne pour une formation, l'analyse de correspondance signale le programme comme indisponible.
+    """
+
+    __tablename__ = "program_courses"
+    __table_args__ = (
+        UniqueConstraint("program_id", "academic_year", "name"),
+        CheckConstraint(f"academic_year ~ '{ACADEMIC_YEAR_REGEX}'", name="academic_year_format"),
+        CheckConstraint("length(btrim(name)) > 0", name="name_not_blank"),
+        CheckConstraint("credits IS NULL OR credits > 0", name="credits_positive"),
+        CheckConstraint("hours IS NULL OR hours > 0", name="hours_positive"),
+    )
+
+    program_id: Mapped[int] = mapped_column(
+        ForeignKey("programs.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
+    semester: Mapped[str | None] = mapped_column(String(20))  # ex. S1
+    code: Mapped[str | None] = mapped_column(String(50))
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)  # contenu pédagogique
+    competencies: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    credits: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))  # crédits du système LMD tunisien
+    hours: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))
+    position: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+
+    program: Mapped[Program] = relationship()
+
+
 class ProgramPathway(IdMixin, TimestampMixin, DemoMixin, SourcedMixin, Base):
     """Passerelle d'un parcours vers un autre (ex. Prépa -> Ingénierie)."""
 

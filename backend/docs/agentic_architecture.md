@@ -90,10 +90,11 @@ La session SQL, le LLM, les embeddings, l'utilisateur et la mémoire passent par
 
 | Intention | Étapes (agent) |
 |---|---|
-| `program_info` | `get_tuition_fees` et/ou `get_admission_conditions`, sinon `get_formation_details` (Information), pour au plus 3 formations. Sans formation citée : `search_official_documents`. |
+| `program_info` | `get_tuition_fees` et/ou `get_admission_conditions`, sinon `get_formation_details` (Information), pour au plus 3 formations. Sans formation citée (SA-65) : formation précisée mais introuvable (« master en médecine ») → `search_formations`, qui dit qu'elle n'existe pas ; frais ou conditions sans formation → `list_formations` et une **demande de précision** ; autre question → `search_official_documents`. |
+| `program_search` (SA-65) | `search_formations` (Information) avec les critères du message : sujet, établissement, type ; frais ou conditions demandés → appels suivants pour chaque formation trouvée (au plus 3). |
 | `comparison` | `compare_formations` (Information) si au moins 2 formations, sinon `list_formations` et une **demande de précision**. |
 | `document_question` | `search_official_documents` (Information, RAG). |
-| `orientation` | `get_candidate_profile` (Profil), puis `analyze_candidate_interests` et `recommend_formations`, ou `explain_recommendation` pour une formation précise (Orientation). |
+| `orientation` | `get_candidate_profile` (Profil), puis `analyze_candidate_interests` et `recommend_formations`, ou `explain_recommendation` pour une formation précise (Orientation). SA-66 : tant que le niveau d'études **et** le domaine souhaité ne sont pas connus, le plan s'arrête au profil et pose la question suivante (voir section 4 bis). |
 | `profile_update` | `get_candidate_profile` (Profil), qui donne les informations manquantes et la question suivante. |
 | `preinscription` / `appointment` | `prepare_preinscription` / `prepare_appointment` (Action) si la formation (ou l'établissement) est identifiée, sinon une demande de précision. |
 | `quiz` | `generate_candidate_quiz` (Action), qui répond « non disponible ». |
@@ -122,6 +123,8 @@ Règles complémentaires :
   - pour le RAG, les passages trouvés sont renvoyés tels quels avec leurs références.
   
   Rien n'est inventé.
+- **Outils et sources désactivés** (SA-67) : les étapes concernées sont retirées du plan (statut `disabled`) et le
+  candidat est informé ; voir `docs/agent_configuration.md`.
 - **Mémoire et checkpoints** :
   - la mémoire longue (profil) et courte (derniers messages) reste celle de SA-37, dans `conversations.memory` et
     `messages` ;
@@ -139,6 +142,42 @@ redémarrage. Le choix retenu est donc un **point d'arrêt durable en base** :
    **backend** exécute l'action.
 
 Ce choix ne demande ni dépendance `langgraph-checkpoint-postgres` ni tables de checkpoint supplémentaires.
+
+## 4 bis. Parcours d'orientation personnalisé (SA-66)
+
+**Collecte progressive du profil** (mémoire SA-37, `conversations.memory.profil`) :
+
+- champs : `diplome`, `niveau`, `domaine` (spécialisation souhaitée), `section_bac`, `moyenne`, `objectif`,
+  `interets`, `preferences` (dont `établissement : IIT`), `contraintes` ;
+- extraction par règles, en FR, en tunisien et en Arabizi (`llm/memory.py` : `parse_diploma`, `domain_value`,
+  `extract_orientation_details`). Une réponse courte à la question posée (« Une licence en informatique. »,
+  « 13,5 », « marketing ») est interprétée selon le champ demandé (`agents/profiling.py`) ;
+- ordre des questions (`orientation.missing_fields`) : diplôme (ou année d'études), domaine, section du bac (lycéens
+  et bacheliers seulement), moyenne, objectif. Une information connue n'est **jamais** redemandée ;
+  « je ne sais pas » / « ma na3rafch » retire la question (`agent.skipped_fields`) ;
+- la question posée est mémorisée (`agent.asked_field`) : la réponse suivante poursuit le parcours d'orientation
+  (le classement est recalculé) au lieu d'être un simple enregistrement ;
+- changement d'avis (« finalement je préfère la gestion », autre établissement) : les centres d'intérêt ou la
+  préférence d'établissement sont **remplacés** (`update_candidate_profile.replace`), puis les recommandations sont
+  recalculées.
+
+**Comparaison aux données officielles** (`orientation.score_program`) :
+
+| Type | Éléments | Effet |
+|---|---|---|
+| Conditions obligatoires vérifiables | niveau d'entrée (type de formation), sections du bac éligibles, moyenne minimale | remplie / **inconnue** / non remplie |
+| Conditions non vérifiables automatiquement | prérequis du catalogue, étapes de sélection (dossier, QCM, entretien, équivalence) | listées « à vérifier par l'établissement » |
+| Préférences | domaine et intérêts (mots-clés + recherche plein texte SA-65), objectif comparé aux débouchés, établissement, modalité, budget | score uniquement |
+
+- catégorie : **incompatible** si une condition obligatoire n'est pas remplie, **potentiellement compatible** si une
+  information manque (côté candidat **ou** catalogue : conditions non publiées), sinon **compatible** ; une
+  information manquante n'est jamais considérée comme satisfaite ;
+- tri reproductible : catégorie, puis score décroissant, puis identifiant ;
+- chaque recommandation indique : nom, raisons, correspondances avec le profil, conditions remplies, informations à
+  confirmer, conditions non remplies, prérequis, étapes de sélection, débouchés **s'ils figurent au catalogue** et
+  points d'attention (surqualification, autre établissement). Un avertissement rappelle que l'admission n'est pas
+  garantie ;
+- aucune formation accessible : réponse `not_found` qui explique les conditions non remplies, rien n'est enregistré.
 
 ## 5. Entrées et sorties
 
@@ -176,6 +215,7 @@ donc aucune télémétrie externe n'est envoyée.
 | Orientation | Scores justifiés, jamais de brouillon, informations manquantes. |
 | Plan | Frais et conditions demandés ensemble (2 outils). Demande ambiguë. Profil placé en tête. Doublons supprimés. |
 | Routage | Erreur, limite d'étapes, agent inconnu. |
+| Parcours d'orientation SA-66 (`tests/test_agent_orientation_path.py`) | Profil complet dès le premier message, profil progressif (exemple du ticket), changement de domaine, conditions obligatoires non remplies, informations manquantes au catalogue, plusieurs formations compatibles, aucune formation dans le domaine, question refusée non reposée, FR / tunisien / Arabizi. |
 | Graphe de bout en bout (seed réel) | Trace des nœuds. Faits transmis au LLM. Réponse construite sans LLM. Comparaison. Recommandations `pending` sans doublon. Question suivante. Préinscription seulement **proposée**, sans appel au LLM. Précision demandée. QCM indisponible. Salutation et hors-sujet sans LLM. RAG sans résultat ou indisponible. Erreur interne sans fuite d'information. Limite d'étapes. Persistance et reprise de la formation au tour suivant. |
 
 ## 8. Limites connues

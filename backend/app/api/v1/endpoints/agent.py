@@ -7,15 +7,19 @@ celui de la conversation. Aucune action officielle n'est exécutée par cette ro
 ``/agent/actions`` (SA-63) : la démarche proposée par l'agent est confirmée par le candidat authentifié (avec la
 session d'origine), puis validée ou rejetée par un responsable humain de son périmètre ; seul le backend l'exécute.
 Voir docs/agent_security.md.
+
+``/agent/configuration`` (SA-67) : outils et sources autorisés pour l'agent (API du futur Dashboard responsable).
+Consultation par le personnel, modification par un administrateur ou un responsable d'établissement ; chaque
+modification est journalisée et s'applique dès le message suivant. Voir docs/agent_configuration.md.
 """
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Path
 
 from app.agents import service
 from app.agents.tools.registry import REGISTRY
-from app.api.deps import DbSession, OptionalUser, get_current_user, require_roles
+from app.api.deps import CatalogManager, DbSession, OptionalUser, get_current_user, require_roles
 from app.api.v1.endpoints.sessions import GuestSession, _session_header
 from app.core.errors import UnauthorizedError
 from app.llm.client import LLMClient, get_llm_client
@@ -27,12 +31,16 @@ from app.schemas.agent import (
     ActionRejectIn,
     ActionReviewIn,
     AgentActionOut,
+    AgentConfigurationOut,
     AgentMessageIn,
     AgentReply,
+    CapabilityUpdateIn,
+    SourceConfigOut,
+    ToolConfigOut,
     ToolDescription,
 )
 from app.schemas.common import ERROR_RESPONSES
-from app.services import agent_actions
+from app.services import agent_actions, agent_config
 from app.services.sessions import get_active_guest_session
 
 router = APIRouter()
@@ -43,6 +51,11 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 Reviewer = Annotated[User, Depends(require_roles(RoleCode.responsable_iit, RoleCode.responsable_isb,
                                                  RoleCode.responsable_entretien))]
 SessionToken = Annotated[str | None, Depends(_session_header)]
+# SA-67 : consultation par le personnel ; modification par les gestionnaires (même périmètre que le catalogue)
+ConfigViewer = Annotated[User, Depends(require_roles(RoleCode.admin, RoleCode.direction, RoleCode.responsable_iit,
+                                                     RoleCode.responsable_isb, RoleCode.responsable_entretien))]
+CapabilityId = Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[a-z][a-z_]{0,63}$",
+                                   description="Identifiant prédéfini (voir la consultation de la configuration)")]
 
 
 def _responses(*codes: int) -> dict:
@@ -161,3 +174,72 @@ def approve_action(action_id: int, payload: ActionReviewIn, db: DbSession, revie
 )
 def reject_action(action_id: int, payload: ActionRejectIn, db: DbSession, reviewer: Reviewer) -> AgentActionOut:
     return action_out(agent_actions.review(db, action_id, reviewer=reviewer, approve=False, comment=payload.comment))
+
+
+# ------------------------------------------------------------------ SA-67 : configuration des outils et des sources
+_CONFIG_NOTE = ("Sans modification, tout est activé (comportement d'origine). Un outil est indisponible pour l'agent "
+                "s'il est désactivé ou si l'une de ses sources l'est ; l'agent prévient alors le candidat. "
+                "Les changements s'appliquent dès le message suivant, sans redémarrage.")
+
+
+@router.get(
+    "/configuration",
+    response_model=AgentConfigurationOut,
+    summary="Configuration de l'agent : outils et sources",
+    description="Personnel (admin, direction, responsables). " + _CONFIG_NOTE,
+    responses=_responses(401, 403),
+)
+def get_configuration(db: DbSession, _: ConfigViewer) -> AgentConfigurationOut:
+    return AgentConfigurationOut(tools=agent_config.tool_views(db), sources=agent_config.source_views(db))
+
+
+@router.get(
+    "/configuration/outils",
+    response_model=list[ToolConfigOut],
+    summary="Outils métier prédéfinis et leur état",
+    description="Identifiant, nom, description, catégorie, sources nécessaires, état choisi (`enabled`) et "
+    "disponibilité réelle (`available`). " + _CONFIG_NOTE,
+    responses=_responses(401, 403),
+)
+def list_tool_settings(db: DbSession, _: ConfigViewer) -> list[ToolConfigOut]:
+    return [ToolConfigOut.model_validate(v) for v in agent_config.tool_views(db)]
+
+
+@router.patch(
+    "/configuration/outils/{tool_id}",
+    response_model=ToolConfigOut,
+    summary="Activer ou désactiver un outil de l'agent",
+    description="Administrateur ou responsable d'établissement. Seuls les outils prédéfinis existent (404 sinon) ; "
+    "les outils indispensables (`configurable = false`) ne peuvent pas être désactivés (409). "
+    "Modification journalisée.",
+    responses=_responses(401, 403, 404, 409, 422),
+)
+def update_tool_setting(tool_id: CapabilityId, payload: CapabilityUpdateIn, db: DbSession,
+                        user: CatalogManager) -> ToolConfigOut:
+    return ToolConfigOut.model_validate(agent_config.set_tool(db, tool_id, payload.enabled, user))
+
+
+@router.get(
+    "/configuration/sources",
+    response_model=list[SourceConfigOut],
+    summary="Sources de données de l'agent et leur état",
+    description="Catalogue officiel, documents officiels (RAG), profil enregistré du candidat, mémoire de la "
+    "conversation ; avec les outils qui en dépendent. " + _CONFIG_NOTE,
+    responses=_responses(401, 403),
+)
+def list_source_settings(db: DbSession, _: ConfigViewer) -> list[SourceConfigOut]:
+    return [SourceConfigOut.model_validate(v) for v in agent_config.source_views(db)]
+
+
+@router.patch(
+    "/configuration/sources/{source_id}",
+    response_model=SourceConfigOut,
+    summary="Autoriser ou désactiver une source de données de l'agent",
+    description="Administrateur ou responsable d'établissement. Désactiver une source rend indisponibles tous les "
+    "outils qui la consultent, y compris indirectement. Source inconnue : 404 ; source indispensable : 409. "
+    "Modification journalisée.",
+    responses=_responses(401, 403, 404, 409, 422),
+)
+def update_source_setting(source_id: CapabilityId, payload: CapabilityUpdateIn, db: DbSession,
+                          user: CatalogManager) -> SourceConfigOut:
+    return SourceConfigOut.model_validate(agent_config.set_source(db, source_id, payload.enabled, user))

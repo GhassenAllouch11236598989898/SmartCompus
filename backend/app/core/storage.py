@@ -10,6 +10,10 @@ Les fichiers sont rangés hors de la base, par empreinte SHA-256 (stockage « ad
 
 PostgreSQL conserve les informations du fichier (table ``source_documents``) et le lien vers lui :
 ``uri = "storage://<clé>"`` et ``content_hash = SHA-256``.
+
+SA-70 — les pièces des demandes d'équivalence (documents **privés** du candidat) utilisent la même classe, avec un
+autre répertoire racine (``EQUIVALENCE_STORAGE_DIR``, jamais lu par l'indexation RAG) et un espace de noms par demande
+(``<espace>/<2 caractères>/<hash>.<pdf|docx>``) : deux candidats qui déposent le même fichier ont chacun leur copie.
 """
 
 import contextlib
@@ -27,7 +31,8 @@ from pathlib import Path
 from app.core.config import get_settings
 
 URI_PREFIX = "storage://"
-_KEY_PATTERN = re.compile(r"[0-9a-f]{2}/[0-9a-f]{64}\.(?:pdf|docx)")
+_KEY_PATTERN = re.compile(r"(?:[a-z0-9][a-z0-9_-]{0,63}/)?[0-9a-f]{2}/[0-9a-f]{64}\.(?:pdf|docx)")
+_NAMESPACE_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
 class DocumentFormat(str, enum.Enum):
@@ -98,9 +103,13 @@ class LocalDocumentStorage:
             raise StorageError("Clé de stockage invalide.")
         return self.root / key
 
-    def save(self, data: bytes, fmt: DocumentFormat) -> StoredFile:
+    def save(self, data: bytes, fmt: DocumentFormat, *, namespace: str | None = None) -> StoredFile:
         digest = sha256_hex(data)
         key = f"{digest[:2]}/{digest}.{fmt.value}"
+        if namespace is not None:
+            if not _NAMESPACE_PATTERN.fullmatch(namespace):
+                raise StorageError("Espace de noms de stockage invalide.")
+            key = f"{namespace}/{key}"
         path = self._path(key)
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,3 +144,9 @@ class LocalDocumentStorage:
 def get_document_storage() -> LocalDocumentStorage:
     """Stockage partagé par l'application (dépendance FastAPI, remplaçable dans les tests)."""
     return LocalDocumentStorage(get_settings().documents_storage_dir)
+
+
+@lru_cache
+def get_equivalence_storage() -> LocalDocumentStorage:
+    """SA-70 — stockage PRIVÉ des pièces d'équivalence des candidats (séparé des documents officiels / RAG)."""
+    return LocalDocumentStorage(get_settings().equivalence_storage_dir)

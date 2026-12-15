@@ -39,7 +39,8 @@ class ToolCallOut(BaseModel):
     kind: Literal["read", "write"] | None
     origin: Literal["rules", "llm", "follow_up"]
     status: str = Field(description="ok, not_found, unavailable, needs_confirmation, refused, invalid_arguments, "
-                                    "unknown_tool, limit_reached, error")
+                                    "unknown_tool, limit_reached, error, "
+                                    "disabled (outil ou source désactivé par un responsable, SA-67)")
     duration_ms: float
     argument_names: list[str] | None = None
     error: str | None = None
@@ -57,6 +58,16 @@ class RecommendationOut(BaseModel):
     recommendation_id: int | None = Field(description="Enregistrée pour relecture humaine (null : profil trop "
                                                       "incomplet, suggestion non enregistrée)")
     review_status: Literal["pending"] | None
+    # SA-66 : explication détaillée (catalogue officiel comparé au profil)
+    status: Literal["compatible", "potentiel", "incompatible"] = "compatible"
+    matches: list[str] = Field(default_factory=list, description="Correspondances avec le profil (domaine, objectif…)")
+    satisfied: list[str] = Field(default_factory=list, description="Conditions obligatoires remplies")
+    unknown: list[str] = Field(default_factory=list,
+                               description="Conditions obligatoires impossibles à vérifier (information manquante)")
+    unmet: list[str] = Field(default_factory=list, description="Conditions obligatoires non remplies")
+    to_check: list[str] = Field(default_factory=list, description="Prérequis appréciés par l'établissement")
+    steps: list[str] = Field(default_factory=list, description="Étapes de sélection (QCM, entretien…)")
+    outcomes: list[str] = Field(default_factory=list, description="Débouchés du catalogue officiel")
 
 
 class ActionOut(BaseModel):
@@ -97,6 +108,51 @@ class ToolDescription(BaseModel):
     agent: str
     kind: Literal["read", "write"]
     parameters: dict[str, Any]
+
+
+# --- SA-67 : configuration des outils et des sources (API du Dashboard responsable) ----------------------------
+
+class ToolConfigOut(BaseModel):
+    """Outil métier prédéfini de l'agent et son état."""
+
+    id: str = Field(description="Identifiant de l'outil (liste blanche)", examples=["get_tuition_fees"])
+    name: str = Field(examples=["Frais de scolarité"])
+    description: str
+    category: Literal["information", "profile", "orientation", "action"] = Field(
+        description="Agent spécialisé qui exécute l'outil")
+    category_label: str = Field(examples=["Information"])
+    kind: Literal["read", "write"]
+    sources: list[str] = Field(description="Sources de données nécessaires à l'outil")
+    configurable: bool = Field(description="Faux pour les outils indispensables au parcours (non désactivables)")
+    enabled: bool = Field(description="État choisi pour l'outil lui-même")
+    available: bool = Field(description="Utilisable par l'agent : outil activé et toutes ses sources activées")
+    unavailable_reason: Literal["tool_disabled", "source_disabled"] | None = None
+    updated_at: datetime | None = Field(default=None, description="Dernière modification (None : état par défaut)")
+    updated_by: int | None = None
+
+
+class SourceConfigOut(BaseModel):
+    """Source de données consultée par l'agent et son état."""
+
+    id: str = Field(examples=["documents_officiels"])
+    name: str
+    description: str
+    configurable: bool
+    enabled: bool
+    tools: list[str] = Field(description="Outils qui ont besoin de cette source (indisponibles si elle est désactivée)")
+    updated_at: datetime | None = None
+    updated_by: int | None = None
+
+
+class AgentConfigurationOut(BaseModel):
+    tools: list[ToolConfigOut]
+    sources: list[SourceConfigOut]
+
+
+class CapabilityUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(description="true : activer ; false : désactiver", examples=[False])
 
 
 # --- SA-63 : demandes d'action et validation humaine ------------------------------------------------------------

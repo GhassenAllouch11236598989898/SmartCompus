@@ -62,3 +62,9 @@ Conversations : c1 en **français**, c2 en **dialecte tunisien** (graphie arabe)
 - 10 `document_chunks` liés aux formations concernées.
 - **Embeddings FICTIFS** : vecteurs pseudo-aléatoires déterministes (`embedding_model = 'DEMO-fake-embedding'`). Ils n'ont **aucun sens sémantique** et doivent être recalculés par le pipeline RAG.
 - 1 `sync_job` `full_sync` réussi + 2 `sync_logs`.
+
+## Programmes officiels (matières) — SA-71
+
+- `program_courses` : **6 matières FICTIVES** (`is_demo = true`, intitulés suffixés « (DEMO) », contenus suffixés « (FICTIF) ») pour **IIT-ING-GI**, année 2026-2027 : GI101 Algorithmique et structures de données, GI102 Bases de données, GI103 Programmation orientée objet, GI201 Réseaux informatiques, GI202 Systèmes d'exploitation, GI203 Probabilités et statistiques (crédits, heures et compétences inventés).
+- Ce n'est **pas** le programme officiel : à remplacer par les matières du programme publié, chacune liée à son document source officiel. Les autres formations n'ont aucune matière : l'analyse renvoie `official_program_unavailable` (aucun programme n'est inventé).
+- Toute analyse fondée sur ces matières est marquée `demo_data = true` avec un avertissement, et ce marquage est repris dans le rapport SA-72.

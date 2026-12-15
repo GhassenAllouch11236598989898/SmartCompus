@@ -26,12 +26,15 @@ from app.llm.client import ChatMessage
 from app.llm.text import normalize
 
 LIST_FIELDS = ("interets", "preferences", "contraintes", "formations_evoquees")
-SCALAR_FIELDS = ("niveau", "section_bac", "moyenne", "objectif")
+# SA-66 : diplôme (obtenu ou en cours) et domaine de spécialisation souhaité
+SCALAR_FIELDS = ("niveau", "section_bac", "moyenne", "objectif", "diplome", "domaine")
 MAX_LIST_ITEMS = 10
 MAX_QUESTIONS = 8
 
 PROFILE_LABELS = {
+    "diplome": "Diplôme",
     "niveau": "Niveau d'études",
+    "domaine": "Domaine de spécialisation souhaité",
     "section_bac": "Section du bac",
     "moyenne": "Moyenne",
     "interets": "Centres d'intérêt",
@@ -113,6 +116,127 @@ _AVERAGE_PATTERNS = [
 ]
 _GOAL = re.compile(r"(?i)(?:devenir|nwalli|nweli|نولي|نخدم|travailler comme|metier de|travailler en)\s+([^?.!,;\n]{3,60})")
 
+# ------------------------------------------------------------------ SA-66 : diplôme, domaine, objectifs
+# Diplôme -> (motifs, rang une fois obtenu : 0 = bac, 2 = bac+2, 3 = bac+3, 5 = bac+5)
+DIPLOMAS: dict[str, tuple[tuple[str, ...], int]] = {
+    "baccalauréat": ((r"bac(?:calaureat)?", r"باك", r"(?:ال)?بكالوريا"), 0),
+    "BTS / DUT": ((r"bts", r"dut"), 2),
+    "cycle préparatoire": ((r"cycle preparatoire", r"prepa", r"(?:ال)?بريبا"), 2),
+    "licence": ((r"licence", r"license", r"(?:ال)?ليسانس"), 3),
+    "master": ((r"mastere", r"master", r"(?:ال)?ماستر"), 5),
+    "diplôme d'ingénieur": ((r"diplome d'ingenieur", r"ingenieur", r"مهندس"), 5),
+}
+_OBTAINED = (r"(?:j'ai (?:eu |obtenu |valide |termine |fini |deja )?|(?:je suis )?titulaire|(?:je suis )?diplome|"
+             r"(?:ena )?3andi|andi|kmalt|kamalt|khlast|5last|khalast|9rit|krit|عندي|كملت|خلصت|قريت)")
+_IN_PROGRESS = (r"(?:je prepare|je passe|je suis (?:inscrit |actuellement )?en|j'etudie en|je fais|en cours de|"
+                r"na9ra(?: fi| fel)?|nakra(?: fi)?|ena fi|نقرا(?: في)?|نحضر)")
+_ARTICLES = r"(?:(?:une|un|le|la|mon|ma|el|e|du|de|en|d'une|d'un|fi|في)\s+|l'|d')*"
+_YEAR = r"(?:(?P<year>[1-5])\s*(?:ere|eme|er|e)?\s*annee\s+(?:de\s+|d'|en\s+|fi\s+)?(?:(?:la|le|el)\s+)?)?"
+_SPEC_STOP = {"et", "w", "mais", "je", "j", "avec", "moyenne", "mention", "b", "bi", "depuis", "a", "au", "fel",
+              "dans", "pour", "car", "parce", "puis", "ou", "walla", "w", "و", "ama", "sur", "de", "en", "chez"}
+_REVISION = re.compile(r"(?:finalement|plutot|en fait|je prefere|j'ai change|je change|change d'avis|au lieu d[eu]|"
+                       r"ce n'est plus|plus interesse|ba3d ma fakart|ma3adech|mabdelt|badalt|بدلت|ولا نحب|عوض)")
+
+
+def _spec_words(rest: str) -> list[str]:
+    rest = re.sub(r"^\s*(?:en|de|d'|du|fi|f|في|section|option)\s+", "", rest.strip())
+    words: list[str] = []
+    for word in rest.split():
+        if word in _SPEC_STOP or re.fullmatch(r"\d+(?:[.,]\d+)?", word) or len(words) == 3:
+            break
+        words.append(word.strip("'"))
+    return [w for w in words if w]
+
+
+def parse_diploma(message: str, *, bare: bool = False) -> dict[str, Any]:
+    """Diplôme obtenu ou en cours (« j'ai une licence en informatique », « na9ra fi 2eme annee licence info »).
+
+    ``bare`` : réponse courte à la question « quel diplôme ? » (« Une licence en informatique. ») : pas besoin de
+    verbe ; le diplôme est alors considéré comme obtenu.
+    """
+    text = normalize(message)
+    starts = [("obtenu", rf"{_W}{_OBTAINED}\s*"), ("en cours", rf"{_W}{_IN_PROGRESS}\s*")]
+    if bare:
+        starts.append(("obtenu", r"^\s*"))
+    for label, (patterns, rank) in DIPLOMAS.items():
+        kind = "|".join(patterns)
+        m, status = None, None
+        for state, start in starts:
+            if m := re.search(rf"{start}{_ARTICLES}{_YEAR}(?:{kind}){_E}(?!\s*\+)(?P<rest>[^?.!,;]*)", text):
+                status = state
+                break
+        if m is None:
+            continue
+        spec = _spec_words(m.group("rest"))
+        section = next((c for c, pats in SECTIONS.items()
+                        if spec and _any(" ".join(spec), [rf"^{p}{_E}" for p in pats])), None)
+        interest = next((k for k, pats in INTERESTS.items()
+                         if spec and _any(" ".join(spec), [rf"{_P}{p}{_E}" for p in pats])), None)
+        named = section if label == "baccalauréat" and section else interest or " ".join(spec)
+        found: dict[str, Any] = {"diplome": f"{label}{f' en {named}' if named else ''}"
+                                            f"{' (en cours)' if status == 'en cours' else ''}"}
+        if label == "baccalauréat" and section:
+            found["section_bac"] = section
+        year = int(m.group("year")) if m.group("year") else None
+        if status == "obtenu":
+            found["niveau"] = "bachelier" if rank == 0 else f"bac+{rank}"
+        elif rank == 0:
+            found["niveau"] = "terminale"
+        elif year:
+            found["niveau"] = f"bac+{year}"
+        return found
+    return {}
+
+
+def domain_value(fragment: str) -> dict[str, Any]:
+    """Domaine souhaité, rattaché aux centres d'intérêt connus (« l'IA » -> intelligence artificielle)."""
+    text = re.sub(r"\b\w'ai\b", " ", normalize(fragment))  # « j'ai » n'est pas « AI »
+    keys = [k for k, pats in INTERESTS.items() if _any(text, [rf"{_P}{p}{_E}" for p in pats])]
+    if keys:
+        return {"domaine": keys[0], "interets": keys}
+    words = [w.strip("'") for w in re.split(r"\s+(?:et je|w nheb|mais|pour|car|parce)\s+", text)[0].split()][:5]
+    words = [w for w in words if w and w not in {"le", "la", "les", "l", "el", "de", "du", "des", "en", "dans"}]
+    value = re.sub(r"^l'", "", " ".join(words)).strip(" '\"")
+    return {"domaine": value} if len(value) >= 2 else {}
+
+
+_DOMAIN = re.compile(r"(?:me specialiser|je me specialise|specialiser|specialisation|specialite|nespecialise\w*|"
+                     r"nitkhassas|نتخصص|تخصص)\s+(?:en\s+|dans\s+|fi\s+|fel\s+|في\s+|sur\s+)?(?:(?:le|la|les|el)\s+|l')?"
+                     r"(?:domaine\s+(?:de\s+la\s+|de\s+l'|du\s+|des\s+|de\s+)?)?(?P<d>[^?.!,;]{2,60})")
+_DOMAIN_STUDY = re.compile(r"(?:veux|voudrais|souhaite|aimerais|prefere|nheb|n7eb|نحب)\s+(?:faire|etudier|na9ra|nakra|نقرا)"
+                           r"\s+(?:de\s+l'|de\s+la\s+|du\s+|des\s+|l'|la\s+|le\s+|el\s+)?(?P<d>[^?.!,;]{2,40})")
+_GOAL_MORE = re.compile(r"(?i)(?:mon objectif (?:est|c'est|serait) (?:de |d')?|objectif\s*:\s*|je vise\s+|"
+                        r"je (?:veux|souhaite|voudrais) travailler\s+|n[h7]eb nekhdem\s+|نحب نخدم\s+)([^?.!,;\n]{3,60})")
+_ACADEMIC_GOAL = re.compile(r"(?:poursuivre|continuer|nkammel|nkamel)\s+(?:en|par|vers)\s+(?:un |une |le |la )?"
+                            r"(master|mastere|doctorat|cycle ingenieur|ingenieur|licence)")
+_INSTITUTION_PREF = re.compile(r"(?:poursuivre|continuer|faire|etudier|integrer|rejoindre|inscrire|candidater|postuler|"
+                               r"na9ra|nakra|nkammel|nkamel|nod5ol|nodkhol|نقرا|نكمل|ندخل)[^?.!]{0,40}?"
+                               r"(?<![\w])(iit|isb)(?![\w])")
+
+
+def extract_orientation_details(message: str) -> dict[str, Any]:
+    """SA-66 : diplôme, domaine de spécialisation, objectifs et établissement souhaité exprimés dans une phrase."""
+    text = normalize(message)
+    found = parse_diploma(message)
+    if m := _DOMAIN.search(text):
+        found.update(domain_value(m.group("d")))
+    elif (m := _DOMAIN_STUDY.search(text)) and "interets" in (studied := domain_value(m.group("d"))):
+        found.update(studied)  # « je veux faire de l'informatique » : seulement un domaine connu
+    elif (m := _REVISION.search(text)) and "interets" in (after := domain_value(text[m.end():])):
+        found.update(after)  # « finalement je préfère la gestion » : seulement un domaine connu
+    if m := _GOAL_MORE.search(unicodedata.normalize("NFKC", message)):
+        found["objectif"] = m.group(1).strip()
+    elif m := _ACADEMIC_GOAL.search(text):
+        found["objectif"] = f"poursuivre en {m.group(1)}"
+    if m := _INSTITUTION_PREF.search(text):
+        found["preferences"] = [f"établissement : {m.group(1).upper()}"]
+    return found
+
+
+def is_revision(message: str) -> bool:
+    """Le candidat corrige une information donnée (« finalement je préfère la gestion »)."""
+    return bool(_REVISION.search(normalize(message)))
+
 
 def _put(profile: dict[str, Any], key: str, value: Any) -> None:
     if key in LIST_FIELDS:
@@ -167,6 +291,11 @@ def extract_profile(message: str) -> dict[str, Any]:
         found["niveau"] = "bachelier"
     if m := _GOAL.search(unicodedata.normalize("NFKC", message)):
         found["objectif"] = m.group(1).strip()
+    for key, value in extract_orientation_details(message).items():  # SA-66 (les règles SA-37 restent prioritaires)
+        if key in LIST_FIELDS:
+            _put(found, key, value)
+        else:
+            found.setdefault(key, value)
     return {k: v for k, v in found.items() if v not in (None, "", [])}
 
 

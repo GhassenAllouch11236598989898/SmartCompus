@@ -1,6 +1,12 @@
 """Import de tous les modèles pour qu'ils soient enregistrés dans Base.metadata (Alembic)."""
 
-from app.models.agent import AgentActionRequest, AgentActionStatus, AgentActionType
+from app.models.agent import (
+    AgentActionRequest,
+    AgentActionStatus,
+    AgentActionType,
+    AgentCapabilityScope,
+    AgentCapabilitySetting,
+)
 from app.models.applications import (
     Appointment,
     AuditLog,
@@ -10,8 +16,13 @@ from app.models.applications import (
     Conversation,
     Decision,
     Dossier,
+    EquivalenceAnalysis,
+    EquivalenceCourseMatch,
     EquivalenceDocument,
+    EquivalenceReport,
+    EquivalenceReportObservation,
     EquivalenceRequest,
+    EquivalenceSubject,
     InterviewResult,
     Message,
     Notification,
@@ -29,6 +40,7 @@ from app.models.catalog import (
     CareerOutcome,
     Institution,
     Program,
+    ProgramCourse,
     ProgramPathway,
     ProgramPrerequisite,
     ProgramType,

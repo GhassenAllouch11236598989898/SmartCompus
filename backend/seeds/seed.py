@@ -41,6 +41,7 @@ from app.models import (
     Notification,
     Preinscription,
     Program,
+    ProgramCourse,
     ProgramPathway,
     ProgramPrerequisite,
     ProgramType,
@@ -279,7 +280,47 @@ def seed_catalog(s: Session) -> dict[str, Any]:
                       opens_at=dt(2026, 6, 1), closes_at=dt(2026, 12, 31, 23, 59), status="open",
                       source_document_id=src["isb_brochure"].id, is_demo=True),
     }
+    seed_program_courses(s, p["ing"], src["iit_ing"])
     return {"iit": iit, "isb": isb, "programs": p, "sources": src, "campaigns": camp}
+
+
+def seed_program_courses(s: Session, program: Program, source: SourceDocument) -> None:
+    """SA-71 — matières FICTIVES (DEMO) du cycle ingénieur, pour démontrer l'analyse des équivalences.
+
+    Ce n'est PAS le programme officiel : à remplacer par les matières du programme officiel publié (voir
+    SEED_DATA_NOTES.md). Les autres formations n'ont aucune matière : l'analyse les signale comme indisponibles.
+    """
+    courses = [
+        ("S1", "GI101", "Algorithmique et structures de données (DEMO)",
+         "Complexité des algorithmes, listes, piles, files, arbres binaires de recherche, tas, tables de hachage, "
+         "parcours de graphes, tri et recherche.",
+         ["Analyser la complexité d'un algorithme", "Choisir une structure de données adaptée",
+          "Implémenter des algorithmes sur les graphes"], "6", "63"),
+        ("S1", "GI102", "Bases de données (DEMO)",
+         "Modèle relationnel, algèbre relationnelle, langage SQL, normalisation, transactions et contrôle de "
+         "concurrence.",
+         ["Concevoir un schéma relationnel normalisé", "Écrire des requêtes SQL", "Gérer des transactions"],
+         "5", "42"),
+        ("S1", "GI103", "Programmation orientée objet (DEMO)",
+         "Classes, objets, encapsulation, héritage, polymorphisme, interfaces, exceptions, collections.",
+         ["Concevoir des classes et des interfaces", "Utiliser l'héritage et le polymorphisme"], "5", "42"),
+        ("S2", "GI201", "Réseaux informatiques (DEMO)",
+         "Modèles OSI et TCP/IP, adressage IP, routage, commutation, protocoles de transport TCP et UDP.",
+         ["Configurer un réseau IP", "Expliquer le fonctionnement des protocoles TCP/IP"], "5", "42"),
+        ("S2", "GI202", "Systèmes d'exploitation (DEMO)",
+         "Processus et threads, ordonnancement, synchronisation, gestion de la mémoire, mémoire virtuelle, "
+         "systèmes de fichiers.",
+         ["Expliquer l'ordonnancement des processus", "Programmer la synchronisation de threads"], "5", "42"),
+        ("S2", "GI203", "Probabilités et statistiques (DEMO)",
+         "Probabilités discrètes et continues, variables aléatoires, lois usuelles, estimation, tests "
+         "d'hypothèses.",
+         ["Modéliser un phénomène aléatoire", "Réaliser un test statistique"], "4", "42"),
+    ]
+    for position, (semester, code, name, description, competencies, credits, hours) in enumerate(courses, 1):
+        upsert(s, ProgramCourse, {"program_id": program.id, "academic_year": YEAR, "name": name},
+               semester=semester, code=code, description=description + " (FICTIF)", competencies=competencies,
+               credits=Decimal(credits), hours=Decimal(hours), position=position, source_document_id=source.id,
+               is_demo=True)
 
 
 # ============================================================================ Utilisateurs

@@ -6,11 +6,12 @@ retrouvé à partir de son propre compte. Aucun outil ne prend d'identifiant de 
 impossible de demander le profil d'un autre candidat.
 """
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 from sqlalchemy import select
 
+from app.agents import capabilities
 from app.agents.messages import next_question
 from app.agents.orientation import missing_fields
 from app.agents.state import AgentContext
@@ -28,7 +29,9 @@ EDUCATION_LEVELS = {"lycee": "terminale", "bac": "bachelier", "bac_plus_1": "bac
 class ProfileUpdates(ToolArgs):
     """Champs du profil modifiables (mêmes clés que la mémoire SA-37), longueurs bornées."""
 
+    diplome: ShortText | None = None   # SA-66 : diplôme obtenu ou en cours
     niveau: ShortText | None = None
+    domaine: ShortText | None = None   # SA-66 : domaine de spécialisation souhaité
     section_bac: ShortText | None = None
     moyenne: Annotated[str, Field(pattern=r"^\d{1,2}(?:[.,]\d{1,2})?$")] | None = None
     objectif: ShortText | None = None
@@ -40,6 +43,8 @@ class ProfileUpdates(ToolArgs):
 
 class UpdateArgs(ToolArgs):
     updates: ProfileUpdates
+    # SA-66 : le candidat change d'avis -> ces listes sont remplacées au lieu d'être complétées
+    replace: list[Literal["interets", "preferences", "contraintes"]] = Field(default_factory=list, max_length=3)
 
 
 class ExtractArgs(ToolArgs):
@@ -54,6 +59,8 @@ def own_candidate(ctx: AgentContext) -> Candidate | None:
 
 
 def stored_profile(ctx: AgentContext) -> dict[str, Any]:
+    if not capabilities.source_enabled(ctx, "profil_enregistre"):
+        return {}  # SA-67 : source désactivée -> seules les informations de la conversation sont utilisées
     candidate = own_candidate(ctx)
     if candidate is None:
         return {}
@@ -63,6 +70,10 @@ def stored_profile(ctx: AgentContext) -> dict[str, Any]:
     found: dict[str, Any] = {}
     if p.education_level:
         found["niveau"] = EDUCATION_LEVELS.get(p.education_level.value, p.education_level.value)
+    if p.current_program:  # SA-66 : diplôme en cours (réorientation)
+        found["diplome"] = p.current_program
+    elif p.education_level and p.education_level.value == "bac":
+        found["diplome"] = f"baccalauréat{f' {p.bac_section.lower()}' if p.bac_section else ''}"
     if p.bac_section:
         found["section_bac"] = p.bac_section.lower()
     if p.bac_average is not None:
@@ -88,26 +99,32 @@ def profile_fact(profile: dict[str, Any]) -> str | None:
 
 
 @tool("extract_candidate_profile", "Extrait d'un message les informations de profil (niveau, section du bac, "
-      "moyenne, intérêts, préférences, contraintes) sans les enregistrer.", agent=AGENT, args=ExtractArgs)
+      "moyenne, intérêts, préférences, contraintes) sans les enregistrer.", agent=AGENT,
+      title="Extraction du profil", sources=(), args=ExtractArgs)
 def extract_candidate_profile(ctx: AgentContext, args: ExtractArgs) -> ToolResult:
     del ctx
     return ToolResult(data={"profile": extract_profile(args.message)})
 
 
 @tool("update_candidate_profile", "Enregistre des informations de profil dans la mémoire de la conversation "
-      "courante.", agent=AGENT, kind=ToolKind.write, args=UpdateArgs)
+      "courante.", agent=AGENT,
+      title="Mise à jour du profil", sources=("memoire_conversation",), configurable=False, kind=ToolKind.write,
+      args=UpdateArgs)
 def update_candidate_profile(ctx: AgentContext, args: UpdateArgs) -> ToolResult:
     accepted = args.updates.model_dump(exclude_defaults=True)
+    for key in args.replace:  # SA-66 : préférences modifiées -> recommandations actualisées
+        ctx.memory.profile.pop(key, None)
     ctx.memory.merge(accepted)
-    return ToolResult(data={"updated_fields": sorted(accepted)})
+    return ToolResult(data={"updated_fields": sorted(accepted), "replaced": sorted(args.replace)})
 
 
 @tool("get_candidate_profile", "Profil connu du candidat (conversation courante et, s'il est connecté, son profil "
-      "enregistré), informations manquantes et prochaine question à poser.", agent=AGENT)
+      "enregistré), informations manquantes et prochaine question à poser.", agent=AGENT,
+      title="Consultation du profil", sources=("memoire_conversation",), configurable=False)
 def get_candidate_profile(ctx: AgentContext, args: ToolArgs) -> ToolResult:
     del args
     profile = effective_profile(ctx)
-    missing = missing_fields(profile)
+    missing = missing_fields(profile, ctx.extras.get("skipped_fields") or ())  # SA-66 : jamais redemandé
     fact = profile_fact(profile)
     return ToolResult(facts=[fact] if fact else [], missing_fields=missing,
                       next_question=next_question(missing[0], ctx.extras.get("language")) if missing else None,
